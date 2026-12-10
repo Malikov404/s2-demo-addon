@@ -9,6 +9,7 @@
 #include "MirvPovKillReward.h"
 #include "MirvPovCore.h"
 #include "MirvPovSoundCircle.h"
+#include "MirvTime.h"
 #include "SchemaSystem.h"
 #include "WrpConsole.h"
 
@@ -153,6 +154,8 @@ struct RecentGrenadeThrow {
     int controllerHandle;
     int slot;
     bool matchedProjectile;
+    bool grenadeThrown;
+    int pairedDemoTick = -1;
 };
 
 constexpr size_t kDemoHudChatSuppressOffset = 0x82;
@@ -163,6 +166,8 @@ constexpr size_t kMaxRecentRadios = 16;
 constexpr size_t kMaxRecentProjectiles = 64;
 constexpr ULONGLONG kRecentGrenadeThrowWindowMs = 3000;
 constexpr ULONGLONG kRecentGrenadeEventDedupeMs = 250;
+constexpr int kRecentGrenadeEventPairTicks = 16; // 250 ms of 64-tick demo playback.
+constexpr int kRecentGrenadeSameEventTicks = 1;
 constexpr int kRecentGrenadeThrowTickWindow = 64;
 constexpr ULONGLONG kSyntheticAudioWaitMs = 180;
 constexpr int kSyntheticAudioWaitTicks = 8;
@@ -893,11 +898,10 @@ RecentProjectile * FindRecentProjectileLocked(int entityHandle);
 void PruneRecentGrenadeThrowsLocked(ULONGLONG now, int demoTick)
 {
     for(auto it = g_RecentGrenadeThrows.begin(); it != g_RecentGrenadeThrows.end();) {
-        bool expiredByTime = now - it->timeMs > kRecentGrenadeThrowWindowMs;
-        bool expiredByTick = 0 <= demoTick
-            && 0 <= it->demoTick
-            && demoTick > it->demoTick + kRecentGrenadeThrowTickWindow;
-        if(expiredByTime || expiredByTick) it = g_RecentGrenadeThrows.erase(it);
+        const bool expired = demoTick >= 0 && it->demoTick >= 0
+            ? demoTick - it->demoTick > kRecentGrenadeThrowTickWindow
+            : now - it->timeMs > kRecentGrenadeThrowWindowMs;
+        if(expired) it = g_RecentGrenadeThrows.erase(it);
         else ++it;
     }
 }
@@ -908,33 +912,9 @@ bool SameGrenadeThrow(int controllerHandle, int slot, int demoTick, ULONGLONG no
     if(controllerHandle < 0 || slot < 0
         || recent.controllerHandle != controllerHandle
         || recent.slot != slot) return false;
-    if(now - recent.timeMs > kRecentGrenadeThrowWindowMs) return false;
-    if(0 <= demoTick && 0 <= recent.demoTick
-        && abs(demoTick - recent.demoTick) > kRecentGrenadeThrowTickWindow) return false;
-    return true;
-}
-
-bool RecordGrenadeThrowEvent(int controllerHandle, int slot)
-{
-    if(controllerHandle < 0 || slot < 0) return false;
-    ULONGLONG now = GetTickCount64();
-    AcquireSRWLockExclusive(&g_StateLock);
-    PruneRecentGrenadeThrowsLocked(now, g_LastDemoTick);
-    // FireEvent and FireEventClientSide can report the same throw twice.  A
-    // very short event-only coalescing window removes that duplicate without
-    // swallowing two legitimate same-type throws separated by gameplay time.
-    for(const RecentGrenadeThrow & recent : g_RecentGrenadeThrows) {
-        if(SameGrenadeThrow(controllerHandle, slot, g_LastDemoTick, now, recent)
-            && now - recent.timeMs <= kRecentGrenadeEventDedupeMs) {
-            ReleaseSRWLockExclusive(&g_StateLock);
-            return false;
-        }
-    }
-    g_RecentGrenadeThrows.push_back({now, g_LastDemoTick, controllerHandle, slot, false});
-    while(kMaxRecentProjectiles < g_RecentGrenadeThrows.size())
-        g_RecentGrenadeThrows.pop_front();
-    ReleaseSRWLockExclusive(&g_StateLock);
-    return true;
+    return demoTick >= 0 && recent.demoTick >= 0
+        ? abs(demoTick - recent.demoTick) <= kRecentGrenadeThrowTickWindow
+        : now - recent.timeMs <= kRecentGrenadeThrowWindowMs;
 }
 
 bool ConsumeGrenadeThrowEventForProjectile(int controllerHandle, int slot)
@@ -955,27 +935,54 @@ bool ConsumeGrenadeThrowEventForProjectile(int controllerHandle, int slot)
     return matched;
 }
 
-bool ConsumeProjectileEmissionForGrenadeEvent(int controllerHandle, int slot)
+bool ConsumeProjectileEmissionForGrenadeEventLocked(int controllerHandle, int slot, int demoTick, ULONGLONG now)
 {
-    if(controllerHandle < 0 || slot < 0) return false;
-    ULONGLONG now = GetTickCount64();
-    bool matched = false;
-    AcquireSRWLockExclusive(&g_StateLock);
-    PruneRecentProjectiles(now, g_LastDemoTick);
+    PruneRecentProjectiles(now, demoTick);
     for(RecentProjectile & recent : g_RecentProjectiles) {
-        if(!recent.emitted
-            || recent.eventMatched
-            || recent.controllerHandle != controllerHandle
-            || recent.grenadeSlot != slot) continue;
+        if(!recent.emitted || recent.eventMatched
+            || recent.controllerHandle != controllerHandle || recent.grenadeSlot != slot) continue;
         if(now - recent.firstSeenMs > kRecentGrenadeThrowWindowMs) continue;
-        if(0 <= g_LastDemoTick && 0 <= recent.firstDemoTick
-            && abs(g_LastDemoTick - recent.firstDemoTick) > kRecentGrenadeThrowTickWindow) continue;
+        if(demoTick >= 0 && recent.firstDemoTick >= 0
+            && abs(demoTick - recent.firstDemoTick) > kRecentGrenadeThrowTickWindow) continue;
         recent.eventMatched = true;
-        matched = true;
-        break;
+        return true;
     }
+    return false;
+}
+
+bool RecordGrenadeThrowEvent(int controllerHandle, int slot, bool grenadeThrown, int demoTick)
+{
+    const ULONGLONG now = GetTickCount64();
+    AcquireSRWLockExclusive(&g_StateLock);
+    PruneRecentGrenadeThrowsLocked(now, demoTick);
+    // Each throw can pair with one event from the other source.
+    RecentGrenadeThrow * pair = nullptr;
+    for(auto it = g_RecentGrenadeThrows.rbegin(); it != g_RecentGrenadeThrows.rend(); ++it) {
+        if(!SameGrenadeThrow(controllerHandle, slot, demoTick, now, *it)) continue;
+        const int sourceTick = it->grenadeThrown == grenadeThrown ? it->demoTick : it->pairedDemoTick;
+        const bool duplicate = demoTick >= 0 && it->demoTick >= 0
+            ? sourceTick >= 0 && abs(demoTick - sourceTick) <= kRecentGrenadeSameEventTicks
+            : now - it->timeMs <= kRecentGrenadeEventDedupeMs;
+        if(duplicate) {
+            ReleaseSRWLockExclusive(&g_StateLock);
+            return false;
+        }
+        if(!pair && demoTick >= 0 && it->demoTick >= 0
+            && it->grenadeThrown != grenadeThrown && it->pairedDemoTick < 0
+            && abs(demoTick - it->demoTick) <= kRecentGrenadeEventPairTicks) {
+            pair = &*it;
+        }
+    }
+    if(pair) {
+        pair->pairedDemoTick = demoTick;
+        ReleaseSRWLockExclusive(&g_StateLock);
+        return false;
+    }
+    const bool matchedProjectile = ConsumeProjectileEmissionForGrenadeEventLocked(controllerHandle, slot, demoTick, now);
+    g_RecentGrenadeThrows.push_back({now, demoTick, controllerHandle, slot, matchedProjectile, grenadeThrown});
+    if(kMaxRecentProjectiles < g_RecentGrenadeThrows.size()) g_RecentGrenadeThrows.pop_front();
     ReleaseSRWLockExclusive(&g_StateLock);
-    return matched;
+    return !matchedProjectile;
 }
 
 bool MarkProjectileThrower(int entityHandle, int controllerHandle, int slot)
@@ -2265,11 +2272,12 @@ bool DispatchGrenadeRadioNotice(
     int slot,
     const char * body,
     const char * source,
-    bool recordForAutoDedupe)
+    bool recordForAutoDedupe,
+    bool checkRecentSound = true)
 {
     if(nullptr == controller || slot < 0 || nullptr == body) return false;
     int entityIndex = GetEntityIndex(controller);
-    if(IsRecentRadio(entityIndex, slot)) {
+    if(checkRecentSound && IsRecentRadio(entityIndex, slot)) {
         return false;
     }
 
@@ -3592,21 +3600,13 @@ void MirvPovRadio_HandleGameEventSnapshot(MirvPovFeedbackEvent * event)
                 g_LastSoundControllerSlot = slot;
                 g_LastSoundControllerTimeMs = GetTickCount64();
             }
+            if(!body || slot < 0) return;
+            int demoTick = -1;
+            g_MirvTime.GetCurrentDemoTick(demoTick);
+            if(!RecordGrenadeThrowEvent(controllerHandle, slot, grenadeThrown, demoTick)) return;
             if(4 == mode && ConsumeRecentNativeForEvent(controllerEntityIndex, source)) return;
             if((4 == mode || 5 == mode || 6 == mode)
                 && ConsumeRecentSyntheticForFallback(controllerEntityIndex, source)) return;
-            if(nullptr == body) {
-                if(grenadeThrown)
-                    return;
-            }
-            if(controllerHandle >= 0 && 0 <= slot
-                && ConsumeProjectileEmissionForGrenadeEvent(controllerHandle, slot)) {
-                return;
-            }
-            if(controllerHandle >= 0 && 0 <= slot
-                && !RecordGrenadeThrowEvent(controllerHandle, slot)) {
-                return;
-            }
             // Modes 2 and 3 are fully synthetic game-event modes, so the
             // grenade notice must also enqueue its voice cue. Mode 4 uses the
             // same delayed queue to let native SendAudio / RawAudio cancel it.
@@ -3615,7 +3615,8 @@ void MirvPovRadio_HandleGameEventSnapshot(MirvPovFeedbackEvent * event)
                 slot,
                 body,
                 source,
-                2 == mode || 3 == mode || 4 == mode);
+                2 == mode || 3 == mode || 4 == mode,
+                demoTick < 0 || mode >= 4);
             return;
         }
 

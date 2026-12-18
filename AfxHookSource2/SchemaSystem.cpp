@@ -197,7 +197,7 @@ void initSchemaSystemOffsets()
 	bOk = bOk && getOffset(&g_clientDllOffsets.C_EnvSky.m_vTintColor, "client.dll", "C_EnvSky", "m_vTintColor");
 	bOk = bOk && getOffset(&g_clientDllOffsets.C_EnvSky.m_flBrightnessScale, "client.dll", "C_EnvSky", "m_flBrightnessScale");
 
-	if (!bOk) ErrorBox(MkErrStr(__FILE__, __LINE__));	
+	if (!bOk) ErrorBox(MkErrStr("SchemaSystem.cpp", __LINE__));
 }
 
 void HookSchemaSystem(HMODULE schemaSystemDll)
@@ -213,7 +213,7 @@ void HookSchemaSystem(HMODULE schemaSystemDll)
    //           00  00  00 
 	size_t instructionAddr = getAddress(schemaSystemDll, "48 89 05 ?? ?? ?? ?? 4C 8D 0D ?? ?? ?? ?? 33 C0 48 C7 05");
 	if (0 == instructionAddr) {
-		ErrorBox(MkErrStr(__FILE__, __LINE__));	
+		ErrorBox(MkErrStr("SchemaSystem.cpp", __LINE__));
 		return;
 	}
 
@@ -222,7 +222,7 @@ void HookSchemaSystem(HMODULE schemaSystemDll)
 
 	if (!schemaSystem)
 	{
-		ErrorBox(MkErrStr(__FILE__, __LINE__));
+		ErrorBox(MkErrStr("SchemaSystem.cpp", __LINE__));
 		return;
 	}
 

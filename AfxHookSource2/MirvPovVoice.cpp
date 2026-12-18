@@ -435,7 +435,19 @@ static bool MirvPov_ResolveVoiceHud(HMODULE clientDll) {
             == kMirvPovIsPlayingDemoVtableIndex * sizeof(void *)) g_MirvPovShowSpeakerRetAddr = matchAddr + 0x22;
     }
     if(!g_MirvPovServerVoiceDataAddr) {
-        g_MirvPovServerVoiceDataAddr = getAddress(clientDll, "48 89 4C 24 08 55 53 57 41 54 41 55 41 56 48 8D 6C 24 D1 48 81 EC C8 00 00 00 44 8B 42 40 45 33 F6 41 8B C0 48 8B DA C1 E8 08");
+        // Match the entity-index branch and verify the flags and legacy slot in the same function.
+        // Use the x64 function boundary so register allocation and stack size can change.
+        const size_t entity = getAddress(clientDll, "A8 01 74 06 44 8B 6? 6C EB ??");
+        DWORD64 base = 0;
+        const auto * function = entity ? RtlLookupFunctionEntry(entity, &base, nullptr) : nullptr;
+        if(!function || base != reinterpret_cast<size_t>(clientDll)) return false;
+        const size_t start = base + function->BeginAddress, end = base + function->EndAddress;
+        using Afx::BinUtils::FindPatternString;
+        if(entity + 10 > end
+            || FindPatternString({start, entity}, "8B ?2 40").IsEmpty()
+            || FindPatternString({start, entity}, "C1 E8 08").IsEmpty()
+            || FindPatternString({entity + 10, end}, "74 0C 8B 4? 68 44 8D 68 01 83 F8 FF").IsEmpty()) return false;
+        g_MirvPovServerVoiceDataAddr = start;
     }
     if(!g_MirvPovVoiceStatusGetAddr) {
         g_MirvPovVoiceStatusGetAddr = getAddress(clientDll, "48 8B 05 ?? ?? ?? ?? C3 CC CC CC CC CC CC CC CC 48 8D 05");

@@ -4,7 +4,7 @@
 #include <cstring>
 
 template<class Event, class Key, class Pawn, class Controller>
-bool PovReadGameEvent(Event *event, Key key, Pawn pawn, Controller controller, PovGameEventV5 &out) {
+bool PovReadGameEvent(Event *event, Key key, Pawn pawn, Controller controller, PovGameEventV1 &out) {
     if(!event || !event->GetName()) return false;
     const char *name = event->GetName();
     uint32_t kind = 0;

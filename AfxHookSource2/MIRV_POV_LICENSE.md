@@ -24,9 +24,9 @@ declared by the applicable third-party component.
 
 The independently authored public C ABI header `../pov_plugin/PovPluginApi.h`
 and generic scalar converter `../pov_plugin/PovGameEvent.h` retain their explicit
-MIT licenses. Original contributions owned by CS.CHRONO contributors are also
+MIT licenses. Original contributions owned by cs.chrono contributors are also
 additionally available under the limited MIT permission in
-`../LICENSES/CS.CHRONO-MIT.txt`; third-party material and the combined plugin
+`../LICENSES/cs.chrono-MIT.txt`; third-party material and the combined plugin
 retain the licenses stated above. This notice does not establish the license
 boundary of other components connected to that ABI.
 

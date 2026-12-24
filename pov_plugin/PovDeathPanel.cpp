@@ -38,7 +38,7 @@ unsigned char *__fastcall OnDeath(unsigned char *listener,SOURCESDK::CS2::IGameE
     auto &state=g_MirvPovDeathPanelState;
     if(!listener||!event)return state.originalHandlePlayerDeath(listener,event);
     state.lastPanel=state.nativeInstance=listener-0x20;
-    PovGameEventV5 data{};
+    PovGameEventV1 data{};
     if(!MIRV_POV_FEATURE_ACTIVE("deathcam")||!MirvPov_ReadNativeEvent(event,data)||data.kind!=POV_EVENT_DEATH)
         return state.originalHandlePlayerDeath(listener,event);
     MirvPovFeedbackEvent snapshot(data);

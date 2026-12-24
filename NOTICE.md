@@ -49,28 +49,29 @@ WangChuDi/advancedfx, including WangChuDi's CS2 mirv_pov implementation.
 - Project: https://github.com/WangChuDi/advancedfx
 - Starting commit: `b8e51e77933dfc11bab1d2a3a4fde16ab36f03b5`
 - Upstream releases and source: https://github.com/WangChuDi/advancedfx/releases
+- Shared voice handling reference: [WangChuDi commit 65ebf4e4](https://github.com/WangChuDi/advancedfx/commit/65ebf4e4d89a3336a8d642fdbfa2cabd81322ee8). The standalone module uses a host subscription for speaker events.
 - TextMsg compatibility reference: [WangChuDi commit 0a50c30b](https://github.com/WangChuDi/advancedfx/commit/0a50c30b0bad8f3af99bd58a554d8aa4e63b7394).
 
 That upstream release location does not supply the matching source for a
-CS.CHRONO-modified binary. Preserve upstream file notices and authorship.
+cs.chrono-modified binary. Preserve upstream file notices and authorship.
 
 ## Modification notice
 
 This is a modified version of AdvancedFX. The `mirv_pov` implementation,
 including its Radar, SoundCircle, HUD, voice, scoreboard, feedback, radio, and
-associated integration work, was modified and reorganized by CS.CHRONO.
+associated integration work, was modified and reorganized by cs.chrono.
 The standalone extraction and startup/helper-discovery changes are dated
 2026-11-18. The upstream starting revision is recorded above.
 
 
-## CS.CHRONO contributions and source distribution
+## cs.chrono contributions and source distribution
 
-CS.CHRONO's original contributions are additionally available under
-`LICENSES/CS.CHRONO-MIT.txt`. That permission does not cover third-party material
+cs.chrono's original contributions are additionally available under
+`LICENSES/cs.chrono-MIT.txt`. That permission does not cover third-party material
 or change the AGPL-3.0-only distribution of the combined POV plugin. The public
 C API header and generic event converter retain MIT.
 
-For every CS.CHRONO plugin binary release, provide the matching source archive,
+For every cs.chrono plugin binary release, provide the matching source archive,
 including required dependency files, build materials and notices. The binary package's
 `RELEASE.json` identifies the exact public source revision, API version and DLL
 hash; `SHA256SUMS.txt` identifies both matching release archives. Build

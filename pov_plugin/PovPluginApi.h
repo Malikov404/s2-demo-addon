@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef _WIN32
@@ -14,7 +15,7 @@
 #define POV_EXPORT
 #endif
 
-#define POV_PLUGIN_API_VERSION 5u
+#define POV_PLUGIN_API_VERSION 1u
 #define POV_PLUGIN_CAP_CVARS UINT64_C(1)
 #define POV_PLUGIN_CAP_CORE UINT64_C(2)
 #define POV_PLUGIN_CAP_HUD UINT64_C(4)
@@ -44,7 +45,7 @@ enum PovEventKind { POV_EVENT_ROUND_START = 1, POV_EVENT_FLASH, POV_EVENT_BLIND,
 enum PovEventField { POV_EVENT_HAS_HEALTH = 1, POV_EVENT_HAS_ENTITY = 2, POV_EVENT_HAS_POSITION = 4,
     POV_EVENT_HAS_WEAPON = 8, POV_EVENT_HAS_DAMAGE = 16, POV_EVENT_HAS_MUSIC_KIT = 32, POV_EVENT_HAS_NO_MUSIC = 64 };
 enum PovEntityVector { POV_VECTOR_ORIGIN, POV_VECTOR_EYE };
-typedef struct PovGameEventV5 {
+typedef struct PovGameEventV1 {
     uint32_t size, kind, fields, victimPawn, attackerPawn, victimController;
     int32_t userId, entityIndex, damageHealth, damageArmor, health, hitgroup, headshot;
     float position[3];
@@ -55,7 +56,7 @@ typedef struct PovGameEventV5 {
     uint32_t dispatch; // 0 client, 1 server (radio only).
     uint64_t identity; // Opaque dispatch identity, never dereferenced.
 
-} PovGameEventV5;
+} PovGameEventV1;
 
 enum PovEntityField {
     POV_ENTITY_IS_PAWN, POV_ENTITY_IS_CONTROLLER, POV_ENTITY_TEAM, POV_ENTITY_HANDLE,
@@ -65,13 +66,13 @@ enum PovEntityField {
 enum PovHudLayoutChange { POV_LAYOUT_LEGEND = 1, POV_LAYOUT_HEALTH_AMMO = 2 };
 
 // Borrowed game interfaces/globals, never HLAE C++ state or owned allocations.
-typedef struct PovNativeContextV5 {
+typedef struct PovNativeContextV1 {
     uint32_t size;
     uint32_t makeSymbolOffset;
     void *engineToClient;
     void **hudPanel;
     void **uiEngine;
-} PovNativeContextV5;
+} PovNativeContextV1;
 
 enum PovPluginResult {
     POV_PLUGIN_OK = 0,
@@ -88,17 +89,24 @@ enum PovPluginState {
     POV_PLUGIN_ENABLED = 2
 };
 
+// Immutable callbacks from a pinned module. Voice delivery may be off the
+// game thread. Only read atomic policy and enqueue the speaker bit here.
+typedef struct PovVoiceHudV1 {
+    uint32_t (POV_CALL *IsActive)(void);
+    void (POV_CALL *OnSpeaker)(uint32_t slot);
+} PovVoiceHudV1;
+
 // Cvar callbacks and mutating API calls run on the host game thread. The host
 // owns its native hooks. Native query results are borrowed engine addresses,
 // not host wrapper objects. No allocation ownership or C++ ABI crosses this
 // interface. Initialize copies the table. Entity queries may run synchronously
 // inside native presentation hooks; mutations remain game-thread-only.
-typedef struct PovPluginHostV5 {
+typedef struct PovPluginHostV1 {
     uint32_t size;
     uint32_t version;
     int32_t (POV_CALL *ReadCvar)(const char *name, int32_t *current, int32_t *defaults);
     int32_t (POV_CALL *WriteCvar)(const char *name, int32_t value);
-    int32_t (POV_CALL *GetNativeContext)(PovNativeContextV5 *context);
+    int32_t (POV_CALL *GetNativeContext)(PovNativeContextV1 *context);
     void *(POV_CALL *GetEntity)(int32_t index);
     void *(POV_CALL *GetLocalController)(int32_t slot);
     int32_t (POV_CALL *ReadEntity)(void *entity, uint32_t field, uint64_t *value);
@@ -110,14 +118,14 @@ typedef struct PovPluginHostV5 {
     int32_t (POV_CALL *IsEventStreamReady)(void);
     int32_t (POV_CALL *ReadEntityVector)(void *entity, uint32_t field, float out[3]);
     int32_t (POV_CALL *ReadNumericCvar)(const char *name, float *value);
+    int32_t (POV_CALL *SetVoiceHud)(const PovVoiceHudV1 *callbacks); // null detaches
+} PovPluginHostV1;
 
-} PovPluginHostV5;
-
-typedef struct PovPluginApiV5 {
+typedef struct PovPluginApiV1 {
     uint32_t size;
     uint32_t version;
     uint64_t capabilities;
-    int32_t (POV_CALL *Initialize)(const PovPluginHostV5 *host);
+    int32_t (POV_CALL *Initialize)(const PovPluginHostV1 *host);
     int32_t (POV_CALL *SetEnabled)(uint32_t enabled);
     int32_t (POV_CALL *SetFeature)(const char *name, uint32_t enabled);
     int32_t (POV_CALL *OnLevelInit)(uint32_t phase); // 0 before native teardown, 1 after init
@@ -129,19 +137,23 @@ typedef struct PovPluginApiV5 {
     int32_t (POV_CALL *OnHudLayoutChanged)(uint32_t kinds);
     int32_t (POV_CALL *SetVoiceMode)(uint32_t mode); // 0 off, 1 team, 2 all, 3 enemy
     int32_t (POV_CALL *SetVoiceSelection)(uint32_t low, uint32_t high);
-    int32_t (POV_CALL *OnGameEvent)(const PovGameEventV5 *event);
+    int32_t (POV_CALL *OnGameEvent)(const PovGameEventV1 *event);
     int32_t (POV_CALL *EndGameEvent)(void);
     int32_t (POV_CALL *Configure)(const char *name, int32_t value);
     int32_t (POV_CALL *OnEntityAdded)(uint32_t handle);
 
-} PovPluginApiV5;
+} PovPluginApiV1;
 
-typedef const PovPluginApiV5 *(POV_CALL *PovPluginGetApiFn)(uint32_t version, uint32_t size);
+// Freeze the required prefix. Append optional fields only, gated by size.
+#define POV_HOST_V1_SIZE (offsetof(PovPluginHostV1, SetVoiceHud) + sizeof(((PovPluginHostV1 *)0)->SetVoiceHud))
+#define POV_API_V1_SIZE (offsetof(PovPluginApiV1, OnEntityAdded) + sizeof(((PovPluginApiV1 *)0)->OnEntityAdded))
+
+typedef const PovPluginApiV1 *(POV_CALL *PovPluginGetApiFn)(uint32_t version, uint32_t size);
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-POV_EXPORT const PovPluginApiV5 *POV_CALL PovPlugin_GetApi(uint32_t version, uint32_t size);
+POV_EXPORT const PovPluginApiV1 *POV_CALL PovPlugin_GetApiV1(uint32_t version, uint32_t size);
 #ifdef __cplusplus
 }
 #endif

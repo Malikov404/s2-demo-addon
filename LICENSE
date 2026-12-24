@@ -32,10 +32,10 @@ or revoke the original licenses of separable source material.
 
 See NOTICE.md for further licensing and provenance information.
 
-CS.CHRONO original contributions
+cs.chrono original contributions
 --------------------------------
 
-Original contributions owned by CS.CHRONO contributors are additionally
-available under the MIT License in LICENSES/CS.CHRONO-MIT.txt. That permission
+Original contributions owned by cs.chrono contributors are additionally
+available under the MIT License in LICENSES/cs.chrono-MIT.txt. That permission
 covers only their original contributions, not third-party material or the
 combined POV plugin. PovPluginApi.h and PovGameEvent.h retain MIT.

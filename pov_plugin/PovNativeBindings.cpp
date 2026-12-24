@@ -12,7 +12,7 @@
 #include <limits>
 
 namespace {
-const PovPluginHostV5 *g_Host = nullptr;
+const PovPluginHostV1 *g_Host = nullptr;
 void Print(bool warning, const char *format, va_list args) {
     char buffer[2048]; vsnprintf_s(buffer, sizeof(buffer), _TRUNCATE, format, args);
     if(g_Host && g_Host->Log) g_Host->Log(warning, buffer);
@@ -25,12 +25,12 @@ uint64_t Read(CEntityInstance *entity, uint32_t field, uint64_t fallback = 0) {
 }
 }
 namespace PovNativeRuntime {
-void Bind(const PovPluginHostV5 *host) {
+void Bind(const PovPluginHostV1 *host) {
     g_Host = host;
     advancedfx::Message = Message;
     advancedfx::Warning = Warning;
 }
-const PovPluginHostV5 *Host() { return g_Host; }
+const PovPluginHostV1 *Host() { return g_Host; }
 }
 
 CEntityInstance *GetEntityFromIndex(int index) {

@@ -1,8 +1,8 @@
-# CS.CHRONO POV plugin
+# cs.chrono POV plugin
 
 Optional Windows x64 DLL for first-person Counter-Strike 2 demo playback, based
 on [WangChuDi/advancedfx](https://github.com/WangChuDi/advancedfx) and
-[AdvancedFX](https://github.com/advancedfx/advancedfx), with CS.CHRONO adaptations.
+[AdvancedFX](https://github.com/advancedfx/advancedfx), with cs.chrono adaptations.
 
 Includes POV HUD/radar, player voices, radio, damage/death feedback, rewards,
 MVP music, pickup prompts and sound circles. Scoreboard and buy-menu replay are
@@ -27,7 +27,7 @@ Dependency source revisions are retained in NOTICE.md.
 
 ## Use
 
-Requires a compatible HLAE host implementing [POV Plugin API v5](pov_plugin/PovPluginApi.h).
+Requires a compatible HLAE host implementing [POV Plugin API v1](pov_plugin/PovPluginApi.h).
 The host supplies native-context/entity/cvar queries and frame/level/event
 callbacks. The plugin does not work with an unmodified HLAE host. Inject the
 host DLL and `pov_plugin.dll` through HLAE's repeated `-hookDllPath` arguments;
@@ -45,6 +45,14 @@ scoreboard 1` or `mirv_pov_plugin setting buymenu 1`. Independent effects use
 `AfxHookSource2/MirvPovFeatures.h` in the source tree. Game updates may affect
 individual native mechanisms; check the selected effects in a local demo.
 
+## Host interface
+
+The loader resolves `PovPlugin_GetApiV1` and checks both required table sizes.
+Optional extensions go after the fixed v1 prefixes. The host owns voice message
+delivery and demo queries. The pinned module subscribes with `SetVoiceHud` and
+queues speaker slots for the game thread. Disabling the module removes the
+subscription. The host can run without this module.
+
 ## Demo playback compatibility
 
 Master off and level teardown restore the cvar values captured before the
@@ -59,8 +67,8 @@ release. The development branch can contain fixes newer than that tag.
 
 ## License
 
-The plugin is distributed under **AGPL-3.0-only**. Original CS.CHRONO contributions
-have the additional [MIT permission](LICENSES/CS.CHRONO-MIT.txt); the public API
+The plugin is distributed under **AGPL-3.0-only**. Original cs.chrono contributions
+have the additional [MIT permission](LICENSES/cs.chrono-MIT.txt); the public API
 header and generic event converter are MIT. This does not relicense third-party
 code or the combined plugin under MIT. Preserve [LICENSE](LICENSE),
 [NOTICE.md](NOTICE.md), the license texts and original source copyright notices.

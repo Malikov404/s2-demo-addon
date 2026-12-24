@@ -20,15 +20,12 @@ extern SOURCESDK::CS2::ISource2EngineToClient * g_pEngineToClient;
 #define WIN32_LEAN_AND_MEAN
 #include "../deps/release/Detours/src/detours.h"
 
-#include <intrin.h>
+#include "../pov_plugin/PovPluginApi.h"
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
-#pragma intrinsic(_ReturnAddress)
-
-static constexpr int kMirvPovIsPlayingDemoVtableIndex = 42;
 static constexpr int kMirvPovVoiceSeekThresholdTicks = 16;
 static constexpr int kMirvPovVoiceSeekClearRenderPasses = 3;
 static constexpr float kMirvPovSyntheticSpeakingSeconds = 0.65f;
@@ -44,18 +41,8 @@ static int g_MirvPovVoiceLastDemoTick = INT_MIN;
 static int g_MirvPovVoiceClearRenderPasses = 0;
 static bool g_MirvPovVoiceHadDemoFile = false;
 static float g_MirvPovSyntheticSpeakingUntil[64] = {};
-static size_t g_MirvPovShowSpeakerRetAddr = 0;
-static size_t g_MirvPovServerVoiceDataAddr = 0;
 static size_t g_MirvPovVoiceStatusGetAddr = 0;
 static size_t g_MirvPovVoiceStatusUpdateSpeakerStatusAddr = 0;
-
-typedef bool (*MirvPov_IsPlayingDemo_t)(void * This);
-static MirvPov_IsPlayingDemo_t g_Org_MirvPov_IsPlayingDemo = nullptr;
-static bool g_bMirvPovIsPlayingDemoHooked = false;
-
-typedef __int64 (__fastcall * MirvPov_ServerVoiceData_t)(__int64 This, __int64 msg);
-static MirvPov_ServerVoiceData_t g_Org_MirvPov_ServerVoiceData = nullptr;
-static bool g_bMirvPovServerVoiceDataHooked = false;
 
 typedef __int64 (__fastcall * MirvPov_VoiceStatus_Get_t)();
 typedef __int64 (__fastcall * MirvPov_VoiceStatus_UpdateSpeakerStatus_t)(__int64 voiceStatus, unsigned int playerSlot, int localSlot, unsigned __int8 talking);
@@ -383,37 +370,13 @@ static void MirvPov_UpdateSyntheticSpeakingExpiry() {
     }
 }
 
-static bool New_MirvPov_IsPlayingDemo(void * This) {
-    void * ret = _ReturnAddress();
-    bool result = g_Org_MirvPov_IsPlayingDemo(This);
-    if(g_MirvPovVoiceEnabled
-        && MIRV_POV_FEATURE_ACTIVE("voice")
-        && g_MirvPovShowSpeakerRetAddr
-        && (size_t)ret == g_MirvPovShowSpeakerRetAddr) return false;
-    return result;
+static uint32_t POV_CALL VoiceHudActive() {
+    return MirvPov_IsTeamVoiceActive();
 }
 
-static __int64 __fastcall New_MirvPov_ServerVoiceData(__int64 This, __int64 msg) {
-    unsigned int playerSlot = 0xFFFFFFFF;
-    if(msg) {
-        const unsigned int fields = *(unsigned int *)(msg + 0x40);
-        // Native ServerVoiceData prefers the new entity index when present;
-        // older demo messages can still supply the zero-based player slot.
-        if(fields & 0x100) {
-            const unsigned int entityIndex = *(unsigned int *)(msg + 0x6c);
-            if(1 <= entityIndex && entityIndex <= 64) playerSlot = entityIndex - 1;
-        } else if(fields & 0x80) {
-            playerSlot = *(unsigned int *)(msg + 0x68);
-        }
-    }
-    __int64 result = g_Org_MirvPov_ServerVoiceData(This, msg);
-    if(playerSlot < 64
-        && g_MirvPovVoiceEnabled
-        && MIRV_POV_FEATURE_ACTIVE("voice")
-        && MirvPovVoice_AllowsPlayer(playerSlot)) {
-        g_PendingSpeaking.fetch_or(uint64_t(1) << playerSlot, std::memory_order_release);
-    }
-    return result;
+static void POV_CALL OnSpeaker(uint32_t slot) {
+    if(slot < 64 && MirvPov_IsTeamVoiceActive() && MirvPovVoice_AllowsPlayer(slot))
+        g_PendingSpeaking.fetch_or(uint64_t(1) << slot, std::memory_order_release);
 }
 
 static MirvPov_VoiceStatus_UpdateSpeakerStatus_t g_OrgUpdateSpeakerStatus = nullptr;
@@ -429,74 +392,32 @@ static __int64 __fastcall New_MirvPov_UpdateSpeakerStatus(
 static bool MirvPov_ResolveVoiceHud(HMODULE clientDll) {
     if(!clientDll) return false;
 
-    if(!g_MirvPovShowSpeakerRetAddr) {
-        size_t matchAddr = getAddress(clientDll, "48 63 ?? 48 8D 0D ?? ?? ?? ?? C6 84 08 ?? ?? ?? ?? 01 48 8B 0D ?? ?? ?? ?? 48 8B 01 FF 90 ?? ?? ?? ?? 84 C0 0F 85");
-        if(matchAddr && *reinterpret_cast<const uint32_t *>(matchAddr + 0x1e)
-            == kMirvPovIsPlayingDemoVtableIndex * sizeof(void *)) g_MirvPovShowSpeakerRetAddr = matchAddr + 0x22;
-    }
-    if(!g_MirvPovServerVoiceDataAddr) {
-        // Match the entity-index branch and verify the flags and legacy slot in the same function.
-        // Use the x64 function boundary so register allocation and stack size can change.
-        const size_t entity = getAddress(clientDll, "A8 01 74 06 44 8B 6? 6C EB ??");
-        DWORD64 base = 0;
-        const auto * function = entity ? RtlLookupFunctionEntry(entity, &base, nullptr) : nullptr;
-        if(!function || base != reinterpret_cast<size_t>(clientDll)) return false;
-        const size_t start = base + function->BeginAddress, end = base + function->EndAddress;
-        using Afx::BinUtils::FindPatternString;
-        if(entity + 10 > end
-            || FindPatternString({start, entity}, "8B ?2 40").IsEmpty()
-            || FindPatternString({start, entity}, "C1 E8 08").IsEmpty()
-            || FindPatternString({entity + 10, end}, "74 0C 8B 4? 68 44 8D 68 01 83 F8 FF").IsEmpty()) return false;
-        g_MirvPovServerVoiceDataAddr = start;
-    }
     if(!g_MirvPovVoiceStatusGetAddr) {
         g_MirvPovVoiceStatusGetAddr = getAddress(clientDll, "48 8B 05 ?? ?? ?? ?? C3 CC CC CC CC CC CC CC CC 48 8D 05");
     }
     if(!g_MirvPovVoiceStatusUpdateSpeakerStatusAddr) {
         g_MirvPovVoiceStatusUpdateSpeakerStatusAddr = getAddress(clientDll, "48 89 5C 24 08 55 56 57 48 83 EC 30 48 8B 05 ?? ?? ?? ?? 48 8B F1 41 0F B6 E9 49 63 F8 48 63 DA 83 78 58 00");
     }
-    return g_MirvPovShowSpeakerRetAddr && g_MirvPovServerVoiceDataAddr && MirvPov_IsVoiceHudReady();
+    return MirvPov_IsVoiceHudReady();
 }
 
-static bool MirvPov_InstallVoiceHudDetours(void *target) {
-    if(g_bMirvPovServerVoiceDataHooked) return true;
-    g_Org_MirvPov_IsPlayingDemo = reinterpret_cast<MirvPov_IsPlayingDemo_t>(target);
-    g_Org_MirvPov_ServerVoiceData = reinterpret_cast<MirvPov_ServerVoiceData_t>(g_MirvPovServerVoiceDataAddr);
+static bool InstallSpeakerStatus() {
+    if(g_OrgUpdateSpeakerStatus) return true;
+    if(DetourTransactionBegin() != NO_ERROR) return false;
     g_OrgUpdateSpeakerStatus = reinterpret_cast<MirvPov_VoiceStatus_UpdateSpeakerStatus_t>(g_MirvPovVoiceStatusUpdateSpeakerStatusAddr);
-    if(NO_ERROR != DetourTransactionBegin()) return false;
-    if(NO_ERROR != DetourUpdateThread(GetCurrentThread())
-        || NO_ERROR != DetourAttach(&(PVOID&)g_Org_MirvPov_IsPlayingDemo, New_MirvPov_IsPlayingDemo)
-        || NO_ERROR != DetourAttach(&(PVOID&)g_Org_MirvPov_ServerVoiceData, New_MirvPov_ServerVoiceData)
-        || NO_ERROR != DetourAttach(&(PVOID&)g_OrgUpdateSpeakerStatus, New_MirvPov_UpdateSpeakerStatus)) {
-        DetourTransactionAbort(); return false;
-    }
-    if(NO_ERROR != DetourTransactionCommit()) return false;
-    g_bMirvPovIsPlayingDemoHooked = g_bMirvPovServerVoiceDataHooked = true;
-    return true;
-}
-static bool MirvPov_EnsureVoiceHudHook(HMODULE clientDll) {
-    if(!MirvPovVoice_TimeReady() || !MirvPov_ResolveVoiceHud(clientDll)) return false;
-
-    if(g_bMirvPovServerVoiceDataHooked) return true;
-    if(!g_pEngineToClient) return false;
-    void **vtable = *reinterpret_cast<void ***>(g_pEngineToClient);
-    if(!vtable || !vtable[kMirvPovIsPlayingDemoVtableIndex]) return false;
-    bool executable = false;
-    const auto target = reinterpret_cast<size_t>(vtable[kMirvPovIsPlayingDemoVtableIndex]);
-    if(const auto engine = GetModuleHandleW(L"engine2.dll"))
-        for(Afx::BinUtils::ImageSectionsReader sections(engine); !sections.Eof(); sections.Next()) {
-            const auto range = sections.GetMemRange();
-            if((sections.Get()->Characteristics & IMAGE_SCN_MEM_EXECUTE) && range.Start <= target && target < range.End) executable = true;
-        }
-    if(!executable) return false;
-    return MirvPov_InstallVoiceHudDetours(reinterpret_cast<void *>(target));
+    if(DetourUpdateThread(GetCurrentThread()) != NO_ERROR
+        || DetourAttach(&(PVOID&)g_OrgUpdateSpeakerStatus, New_MirvPov_UpdateSpeakerStatus) != NO_ERROR)
+        DetourTransactionAbort();
+    else if(DetourTransactionCommit() == NO_ERROR) return true;
+    g_OrgUpdateSpeakerStatus = nullptr;
+    return false;
 }
 
 void MirvPov_HookVoiceHud(HMODULE clientDll, bool location) {
     if(clientDll && location && !MirvPov_HookVoiceLocation(clientDll)) {
         advancedfx::Warning("[mirv_pov_voice] speaker location hooks unavailable\n");
     }
-    if(!MirvPov_EnsureVoiceHudHook(clientDll)) {
+    if(!MirvPovVoice_TimeReady() || !MirvPov_ResolveVoiceHud(clientDll) || !InstallSpeakerStatus()) {
         MIRV_POV_DIAGNOSTIC_WARNING("[mirv_pov_voice_hud] voice HUD patterns or hooks not available\n");
     }
 }
@@ -640,7 +561,10 @@ void MirvPovVoice_SetSelection(uint32_t low, uint32_t high) {
     g_MirvPovVoiceMaskLow.previousValueSaved = false;
     g_MirvPovVoiceMaskHigh.previousValueSaved = false;
 }
-bool MirvPovVoice_IsReady() { return g_bMirvPovIsPlayingDemoHooked && g_bMirvPovServerVoiceDataHooked; }
+const PovVoiceHudV1 *MirvPovVoice_Hud() {
+    static const PovVoiceHudV1 callbacks{VoiceHudActive, OnSpeaker};
+    return g_OrgUpdateSpeakerStatus ? &callbacks : nullptr;
+}
 bool MirvPovVoice_LocationHooked() { return g_VoiceLocationHooked; }
 bool MirvPovVoice_LocationReady() { return g_VoiceLocationHooked && g_clientDllOffsets.C_CSPlayerPawn.m_szLastPlaceName >= 0 && MirvPov_LocalizationReady(); }
 bool MirvPovVoice_Cleanup() {

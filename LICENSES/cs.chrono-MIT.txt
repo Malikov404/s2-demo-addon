@@ -2,7 +2,7 @@ Scope of this additional permission
 ===================================
 
 In this notice, "Software" means only the original contributions for which
-CS.CHRONO contributors hold copyright, including their original additions and
+cs.chrono contributors hold copyright, including their original additions and
 changes in this source tree, the public PovPluginApi.h/PovGameEvent.h files,
 and the source-packaging script. Those contributions are additionally offered
 under the MIT License below.
@@ -15,7 +15,7 @@ retain that designation for the file as a whole.
 
 MIT License
 
-Copyright (c) 2026 CS.CHRONO contributors
+Copyright (c) 2026 cs.chrono contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

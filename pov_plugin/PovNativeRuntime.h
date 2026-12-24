@@ -3,9 +3,9 @@
 #include "PovPluginApi.h"
 #include <cstdint>
 namespace PovNativeRuntime {
-int32_t BeginEvent(const PovGameEventV5 &event);
+int32_t BeginEvent(const PovGameEventV1 &event);
 int32_t EndEvent();
-void Bind(const PovPluginHostV5 *host);
+void Bind(const PovPluginHostV1 *host);
 bool Prepare();
 void Enable();
 bool Disable();

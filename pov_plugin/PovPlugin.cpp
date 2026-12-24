@@ -20,7 +20,7 @@
 #include "../AfxHookSource2/MirvPovFeedbackEvent.h"
 
 namespace {
-PovPluginHostV5 g_Host{};
+PovPluginHostV1 g_Host{};
 DWORD g_GameThread = 0;
 std::atomic<int32_t> g_State{POV_PLUGIN_UNINITIALIZED};
 const auto g_FeatureDefinitions = MirvPovFeatures::Create();
@@ -57,12 +57,14 @@ int32_t Apply(bool enabled) {
     return result > 0 ? POV_PLUGIN_OK : result < 0 ? POV_PLUGIN_RESTORE_FAILED : POV_PLUGIN_UNAVAILABLE;
 }
 
-int32_t POV_CALL Initialize(const PovPluginHostV5 *host) {
+int32_t POV_CALL Initialize(const PovPluginHostV1 *host) {
     if(g_State.load() != POV_PLUGIN_UNINITIALIZED) return POV_PLUGIN_INVALID_API;
-    if(!host || host->version != POV_PLUGIN_API_VERSION || host->size < sizeof(*host)
+    if(!host || host->version != POV_PLUGIN_API_VERSION || host->size < POV_HOST_V1_SIZE
         || !host->ReadCvar || !host->WriteCvar) return POV_PLUGIN_INVALID_API;
-    if(g_Host.size && std::memcmp(&g_Host, host, sizeof(g_Host))) return POV_PLUGIN_INVALID_API;
-    if(!g_Host.size) { g_Host = *host; PovNativeRuntime::Bind(&g_Host); }
+    PovPluginHostV1 table{};
+    std::memcpy(&table, host, host->size < sizeof(table) ? host->size : sizeof(table));
+    if(g_Host.size && std::memcmp(&g_Host, &table, sizeof(table))) return POV_PLUGIN_INVALID_API;
+    if(!g_Host.size) { g_Host = table; PovNativeRuntime::Bind(&g_Host); }
     g_GameThread = GetCurrentThreadId();
     g_Features = MirvPovFeatures::Create();
     g_Dirty = false;
@@ -181,7 +183,7 @@ int32_t POV_CALL SetVoiceSelection(uint32_t low, uint32_t high) {
     MirvPovVoice_SetSelection(low, high);
     return POV_PLUGIN_OK;
 }
-int32_t POV_CALL OnGameEvent(const PovGameEventV5 *event) {
+int32_t POV_CALL OnGameEvent(const PovGameEventV1 *event) {
     if(!OnGameThread())return POV_PLUGIN_WRONG_THREAD;
     if(!event||event->size<sizeof(*event)||event->kind<POV_EVENT_ROUND_START||event->kind>POV_EVENT_OTHER
         ||(event->fields&~127u)||event->dispatch>1||!std::memchr(event->name,0,sizeof(event->name))||!std::memchr(event->weapon,0,sizeof(event->weapon)))return POV_PLUGIN_INVALID_API;
@@ -215,7 +217,7 @@ int32_t POV_CALL OnEntityAdded(uint32_t handle) {
     if(entity&&entity->GetHandle().ToInt()==handle&&MirvPov_IsEnabled())MirvPovRadio_HandleEntityAdded(entity,handle);
     return POV_PLUGIN_OK;
 }
-const PovPluginApiV5 g_Api{sizeof(PovPluginApiV5), POV_PLUGIN_API_VERSION,
+const PovPluginApiV1 g_Api{sizeof(PovPluginApiV1), POV_PLUGIN_API_VERSION,
     POV_PLUGIN_CAP_CVARS | POV_PLUGIN_CAP_CORE | POV_PLUGIN_CAP_HUD | POV_PLUGIN_CAP_RADAR | POV_PLUGIN_CAP_TEAM_HEALTH | POV_PLUGIN_CAP_TEAM_ID
         | POV_PLUGIN_CAP_VOICE | POV_PLUGIN_CAP_VOICE_LOCATION | POV_PLUGIN_CAP_VOICE_BAN
         | POV_PLUGIN_CAP_VOICE_AVATARS | POV_PLUGIN_CAP_VOICE_HUD
@@ -244,6 +246,6 @@ bool MirvPov_IsEnabled() {
 bool MirvPovDebug_IsFeatureEnabled(const char *name) {
     return PovPlugin_FeatureActive(name) && PovNativeRuntime::EnabledFeature(name);
 }
-extern "C" const PovPluginApiV5 *POV_CALL PovPlugin_GetApi(uint32_t version, uint32_t size) {
-    return version == POV_PLUGIN_API_VERSION && size >= sizeof(PovPluginApiV5) ? &g_Api : nullptr;
+extern "C" const PovPluginApiV1 *POV_CALL PovPlugin_GetApiV1(uint32_t version, uint32_t size) {
+    return version == POV_PLUGIN_API_VERSION && size >= POV_API_V1_SIZE ? &g_Api : nullptr;
 }

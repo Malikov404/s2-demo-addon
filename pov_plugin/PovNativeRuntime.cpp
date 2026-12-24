@@ -37,7 +37,7 @@ SOURCESDK::CS2::ISource2EngineToClient *g_pEngineToClient = nullptr;
 advancedfx::CThreadPool *g_pThreadPool = nullptr;
 
 namespace PovNativeRuntime {
-const PovPluginHostV5 *Host();
+const PovPluginHostV1 *Host();
 namespace {
 // A single Release log per initialization; no timing work in frame/hooks.
 class StartupTimings {
@@ -121,7 +121,7 @@ bool Prepare() {
     const auto *host = Host();
     if(!host || !host->GetNativeContext || !host->GetEntity || !host->ReadEntity
         || !host->GetLocalController || !host->GetEntityClass || !host->GetHighestEntityIndex) return false;
-    PovNativeContextV5 context{}; context.size = sizeof(context);
+    PovNativeContextV1 context{}; context.size = sizeof(context);
     if(!host->GetNativeContext(&context) || !context.engineToClient) return false;
     HMODULE schema = GetModuleHandleW(L"schemasystem.dll");
     if(schema && !g_SchemaAttempted && (PovPlugin_FeatureActive("hud") || PovPlugin_FeatureActive("feedback") || PovPlugin_FeatureActive("deathcam") || PovPlugin_FeatureActive("radio") || PovPlugin_FeatureActive("buymenu") || (PovPlugin_FeatureActive("voice") && PovPlugin_FeatureActive("voice_location")))) {
@@ -221,7 +221,9 @@ void Enable() {
             MirvPov_HookVoiceHud(client, location);
             if(location) g_VoiceLocationAttempted = true;
         }
-        if(Host()->GetGameTime && MirvPovVoice_IsReady()) g_Ready.fetch_or(POV_PLUGIN_CAP_VOICE_HUD);
+        const auto *hud = MirvPovVoice_Hud();
+        if(hud && Host()->SetVoiceHud && Host()->SetVoiceHud(hud))
+            g_Ready.fetch_or(POV_PLUGIN_CAP_VOICE_HUD);
         if(PovPlugin_FeatureActive("voice_location") && MirvPovVoice_LocationReady()) g_Ready.fetch_or(POV_PLUGIN_CAP_VOICE_LOCATION);
     }
     timings.Mark("voice");
@@ -253,6 +255,7 @@ void Enable() {
 }
 bool Disable() {
     g_Ready.store(0, std::memory_order_release);
+    if(g_VoiceSessionActive && Host()->SetVoiceHud) Host()->SetVoiceHud(nullptr);
     MirvPovDeathPanel_Clear();MirvPovDeathCam_Reset();
     MirvPovRadio_ResetDemoState();MirvPovSoundCircle_ResetDemoState();
     MirvPovKillReward_Reset("POV disabled");
@@ -368,7 +371,7 @@ void FeatureChanged(const char *name, bool enabled) {
 }
 
 namespace PovNativeRuntime {
-int32_t BeginEvent(const PovGameEventV5 &event) {
+int32_t BeginEvent(const PovGameEventV1 &event) {
     if(g_EventDepth==g_EventScopes.size())return POV_PLUGIN_UNAVAILABLE;
     auto &scope=g_EventScopes[g_EventDepth++];scope={};
     MirvPovFeedbackEvent snapshot(event);

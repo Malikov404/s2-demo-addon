@@ -4,7 +4,7 @@
 #include "../pov_plugin/PovPluginApi.h"
 #include <cstring>
 class MirvPovFeedbackEvent {
-    const PovGameEventV5 &m_Event;
+    const PovGameEventV1 &m_Event;
     CEntityInstance *Entity(uint32_t handle) const {
         const SOURCESDK::CS2::CBaseHandle value(handle);
         if(!value.IsValid()) return nullptr;
@@ -12,7 +12,7 @@ class MirvPovFeedbackEvent {
         return entity&&entity->GetHandle().ToInt()==handle?entity:nullptr;
     }
 public:
-    explicit MirvPovFeedbackEvent(const PovGameEventV5 &event):m_Event(event){}
+    explicit MirvPovFeedbackEvent(const PovGameEventV1 &event):m_Event(event){}
     const char *GetName() const {
         if(m_Event.name[0])return m_Event.name;
         switch(m_Event.kind) {

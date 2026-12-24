@@ -4,7 +4,7 @@
 #include "Globals.h"
 #include "../shared/binutils.h"
 #include "../pov_plugin/PovGameEvent.h"
-bool MirvPov_ReadNativeEvent(SOURCESDK::CS2::IGameEvent *event,PovGameEventV5 &out) {
+bool MirvPov_ReadNativeEvent(SOURCESDK::CS2::IGameEvent *event,PovGameEventV1 &out) {
     using Hash=unsigned int(__fastcall *)(const char *,unsigned int,unsigned int);
     static Hash hash=nullptr;
     if(!hash) hash=reinterpret_cast<Hash>(getAddress(GetModuleHandleW(L"client.dll"),

@@ -5,7 +5,8 @@
 
 namespace MirvPovFeatures {
 struct State { const char *name; bool configured; bool active; bool immediate = false; };
-inline std::array<State, 40> Create() {
+using Table = std::array<State, 42>;
+inline Table Create() {
     return {{
         {"voice_script", true, true},
         {"cvars", true, true},
@@ -37,6 +38,8 @@ inline std::array<State, 40> Create() {
         {"pickupprompt", true, true},
         {"killreward", true, true},
         {"radio", true, true},
+        {"mute_enemy_grenade_radio", true, true, true},
+        {"replace_native_grenade_radio", true, true, true},
         {"radio_text_dispatch", true, true},
         {"radio_text_handler", true, true},
         {"radio_sendaudio_dispatch", true, true},
@@ -49,7 +52,7 @@ inline std::array<State, 40> Create() {
         {"voiceban_avatars", true, true, true}
     }};
 }
-inline State *Find(std::array<State, 40> &features, const char *name) {
+inline State *Find(Table &features, const char *name) {
     if(name) for(auto &feature : features) if(!_stricmp(feature.name, name)) return &feature;
     return nullptr;
 }

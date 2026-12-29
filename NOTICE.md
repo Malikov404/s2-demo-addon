@@ -49,6 +49,7 @@ WangChuDi/advancedfx, including WangChuDi's CS2 mirv_pov implementation.
 - Project: https://github.com/WangChuDi/advancedfx
 - Starting commit: `b8e51e77933dfc11bab1d2a3a4fde16ab36f03b5`
 - Upstream releases and source: https://github.com/WangChuDi/advancedfx/releases
+- Grenade radio filtering by MyoNZ111 ([3ab20db4](https://github.com/WangChuDi/advancedfx/commit/3ab20db43d48416d55ed9671194a70fea5186306)) and spatial playback by WangChuDi ([690900da](https://github.com/WangChuDi/advancedfx/commit/690900daefacfbe8570652b8249786d89aba065c)).
 - Shared voice handling reference: [WangChuDi commit 65ebf4e4](https://github.com/WangChuDi/advancedfx/commit/65ebf4e4d89a3336a8d642fdbfa2cabd81322ee8). The standalone module uses a host subscription for speaker events.
 - TextMsg compatibility reference: [WangChuDi commit 0a50c30b](https://github.com/WangChuDi/advancedfx/commit/0a50c30b0bad8f3af99bd58a554d8aa4e63b7394).
 
@@ -62,6 +63,11 @@ including its Radar, SoundCircle, HUD, voice, scoreboard, feedback, radio, and
 associated integration work, was modified and reorganized by cs.chrono.
 The standalone extraction and startup/helper-discovery changes are dated
 2026-11-18. The upstream starting revision is recorded above.
+
+On 2026-12-29, cs.chrono adapted grenade radio filtering and playback to the
+standalone plugin. The changes preserve demo-time event pairing, check the
+thrower again before delayed playback and include the separate CT incendiary
+responses available in CS2 1.42.0.2.
 
 
 ## cs.chrono contributions and source distribution

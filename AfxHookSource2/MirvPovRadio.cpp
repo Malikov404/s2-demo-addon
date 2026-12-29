@@ -3,6 +3,7 @@
 #include "MirvPovRadio.h"
 #include "MirvPovFeedbackEvent.h"
 #include "MirvPovAgentVoiceData.h"
+#include "EnemyGrenadeVoice.h"
 
 #include "ClientEntitySystem.h"
 #include "Globals.h"
@@ -100,18 +101,15 @@ struct RecentNativeAudio {
     int entityIndex;
     int slot;
     char token[192];
+    bool matchedThrow = false;
 };
 
 struct PendingSyntheticAudio {
     ULONGLONG queuedMs;
     int queuedDemoTick;
-    // Controller entry index is retained for native-audio dedupe.  The
-    // spatialized sound path must use the pawn entry index below.
     int entityIndex;
-    int sourceEntityIndex;
     int controllerHandle;
     int slot;
-    char source[32];
     char token[192];
 };
 
@@ -169,8 +167,8 @@ constexpr ULONGLONG kRecentGrenadeEventDedupeMs = 250;
 constexpr int kRecentGrenadeEventPairTicks = 16; // 250 ms of 64-tick demo playback.
 constexpr int kRecentGrenadeSameEventTicks = 1;
 constexpr int kRecentGrenadeThrowTickWindow = 64;
-constexpr ULONGLONG kSyntheticAudioWaitMs = 180;
-constexpr int kSyntheticAudioWaitTicks = 8;
+constexpr ULONGLONG kSyntheticAudioWaitMs = 300;
+constexpr int kSyntheticAudioWaitTicks = 18;
 constexpr ULONGLONG kRecentNativeAudioWindowMs = 800;
 // Delegate identity comes from MSVC RTTI. An executable dispatch slot at an
 // old table RVA cannot establish that it still belongs to the same message.
@@ -200,9 +198,11 @@ volatile LONG g_RadioMode = 2;
 // prevents a persistent projectile entity from replaying the same notice.
 volatile LONG g_ProjectileScanFallback = 0;
 volatile LONG g_SyntheticAudioEnabled = 1;
-// 0 matches native SendAudio/RawAudio (entidx=-1, global playback).  1 keeps
-// the earlier optional player-pawn spatialized fallback for comparison.
-volatile LONG g_SyntheticAudioSpatialized = 0;
+// 1 binds throw voices to the thrower's pawn (matching CS2's .vsndevts
+// distance_unfiltered_stereo_mapping_curve: centered for self <= 25u,
+// 3D directional for teammates >= 30u, full volume at all distances).
+// 0 forces global entidx=-1 playback for comparison.
+volatile LONG g_SyntheticAudioSpatialized = 1;
 SRWLOCK g_DemoGuardLock = SRWLOCK_INIT;
 SRWLOCK g_StateLock = SRWLOCK_INIT;
 thread_local LONG g_RadioDispatchDepth = 0;
@@ -623,7 +623,8 @@ CEntityInstance * GetPawnFromControllerForAudio(CEntityInstance * controller)
         auto pawnHandle = controller->GetPlayerPawnHandle();
         if(!pawnHandle.IsValid()) return nullptr;
         CEntityInstance * pawn = GetEntityFromIndex(pawnHandle.GetEntryIndex());
-        return nullptr != pawn && pawn->IsPlayerPawn() ? pawn : nullptr;
+        return nullptr != pawn && pawn->IsPlayerPawn()
+            && pawn->GetHandle().ToInt() == pawnHandle.ToInt() ? pawn : nullptr;
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
@@ -1451,8 +1452,8 @@ bool FindObservedAgentVoice(
     AcquireSRWLockShared(&g_StateLock);
     for(auto it = g_ObservedAgentVoices.rbegin(); it != g_ObservedAgentVoices.rend(); ++it) {
         if(slot >= 0 && it->slot != slot) continue;
-        if(controllerHandle >= 0 && it->controllerHandle == controllerHandle
-            || entityIndex >= 0 && it->entityIndex == entityIndex) {
+        if(controllerHandle >= 0 ? it->controllerHandle == controllerHandle
+            : entityIndex >= 0 && it->entityIndex == entityIndex) {
             strncpy_s(cue, cueSize, it->cue, _TRUNCATE);
             if(nullptr != family && familySize >= 2)
                 strncpy_s(family, familySize, it->family, _TRUNCATE);
@@ -1864,12 +1865,15 @@ const char * PickVoiceVariant(const char * const * variants, size_t count, uint3
 
 const char * PickThrowVoiceStem(const char * family, int slot, uint32_t seed)
 {
-    const int column = slot == 101 ? 0 : slot == 102 ? 1 : slot == 103 ? 2
-        : (slot == 104 || slot == 105) ? 3 : slot == 106 ? 4 : -1;
-    if(nullptr == family || column < 0) return nullptr;
+    if(!family) return nullptr;
+    const auto & slots = MirvPovAgentVoice::kThrowSlots;
+    size_t column = 0;
+    while(column < std::size(slots) && slots[column] != slot) ++column;
+    if(column == std::size(slots)) return nullptr;
     for(const auto & voice : MirvPovAgentVoice::kThrows) {
         if(0 != strcmp(voice.family, family)) continue;
-        const auto & variants = voice.stems[column];
+        // Most agents use their Molotov voice for both fire grenades.
+        const auto & variants = slot == 105 && !voice.stems[column][0] ? voice.stems[3] : voice.stems[column];
         size_t count = 0;
         while(count < sizeof(variants) / sizeof(variants[0]) && variants[count]) ++count;
         return PickVoiceVariant(variants, count, seed);
@@ -1880,8 +1884,7 @@ const char * PickThrowVoiceStem(const char * family, int slot, uint32_t seed)
 // Build the actual CS2 SoundEvent name used by the agent voice resources.
 // If a RawAudio packet was observed earlier in the round, replay its exact
 // family/stem first.  Otherwise use the agent item family and a deterministic
-// per-event variant.  The native audio hooks still win and cancel this fallback
-// when a real voice event is present.
+// per-event variant. Native audio cancels only a delayed fallback.
 bool BuildSyntheticAudioCue(
     CEntityInstance * controller,
     int slot,
@@ -1999,18 +2002,31 @@ bool IsSyntheticAudioSource(const char * source)
 void PruneRecentNativeAudiosLocked(ULONGLONG now, int demoTick)
 {
     for(auto it = g_RecentNativeAudios.begin(); it != g_RecentNativeAudios.end();) {
-        bool expiredByTime = now - it->timeMs > kRecentNativeAudioWindowMs;
-        bool expiredByTick = 0 <= demoTick
-            && 0 <= it->demoTick
-            && demoTick > it->demoTick + 48;
-        if(expiredByTime || expiredByTick) it = g_RecentNativeAudios.erase(it);
+        const bool expired = demoTick >= 0 && it->demoTick >= 0
+            ? demoTick - it->demoTick > 48
+            : now - it->timeMs > kRecentNativeAudioWindowMs;
+        if(expired) it = g_RecentNativeAudios.erase(it);
         else ++it;
     }
 }
 
+bool AreMatchingRadioAudioSlots(int nativeSlot, int pendingSlot)
+{
+    if(nativeSlot < 0 || pendingSlot < 0) return true;
+    if(nativeSlot == pendingSlot) return true;
+    // CT incendiary uses molotov voice stems (104) while weapon/projectile
+    // events report incendiary (105).
+    if((104 == nativeSlot || 105 == nativeSlot)
+        && (104 == pendingSlot || 105 == pendingSlot)) return true;
+    // Generic Radio.FireInTheHole (117) matches any thrown grenade slot.
+    if(117 == nativeSlot && IsProjectileRadioSlot(pendingSlot)) return true;
+    if(117 == pendingSlot && IsProjectileRadioSlot(nativeSlot)) return true;
+    return false;
+}
+
 bool NativeAudioMatchesPending(const RecentNativeAudio & native, const PendingSyntheticAudio & pending)
 {
-    if(native.slot >= 0 && pending.slot >= 0 && native.slot != pending.slot) return false;
+    if(native.matchedThrow || !AreMatchingRadioAudioSlots(native.slot, pending.slot)) return false;
     if(native.entityIndex >= 0 && pending.entityIndex >= 0
         && native.entityIndex != pending.entityIndex) return false;
     if(0 <= native.demoTick && 0 <= pending.queuedDemoTick
@@ -2021,20 +2037,7 @@ bool NativeAudioMatchesPending(const RecentNativeAudio & native, const PendingSy
     return true;
 }
 
-bool HasRecentNativeAudioLocked(int entityIndex, int slot, const char * token, int demoTick)
-{
-    PendingSyntheticAudio pending = {};
-    pending.entityIndex = entityIndex;
-    pending.slot = slot;
-    pending.queuedDemoTick = demoTick;
-    if(token != nullptr) strncpy_s(pending.token, sizeof(pending.token), token, _TRUNCATE);
-    for(const RecentNativeAudio & native : g_RecentNativeAudios) {
-        if(NativeAudioMatchesPending(native, pending)) return true;
-    }
-    return false;
-}
-
-void RecordNativeAudioObservation(int entityIndex, int slot, const char * token, const char * source)
+void RecordNativeAudioObservation(int entityIndex, int slot, const char * token)
 {
     if(slot < 0 && (nullptr == token || '\0' == token[0])) return;
     const ULONGLONG now = GetTickCount64();
@@ -2045,22 +2048,16 @@ void RecordNativeAudioObservation(int entityIndex, int slot, const char * token,
     native.slot = slot;
     if(token != nullptr) strncpy_s(native.token, sizeof(native.token), token, _TRUNCATE);
 
-    LONG suppressed = 0;
     AcquireSRWLockExclusive(&g_StateLock);
     PruneRecentNativeAudiosLocked(now, g_LastDemoTick);
-    bool duplicate = false;
     for(const RecentNativeAudio & recent : g_RecentNativeAudios) {
-        if(recent.slot == native.slot
-            && recent.entityIndex == native.entityIndex
+        if(recent.slot == native.slot && recent.entityIndex == native.entityIndex
             && 0 == strcmp(recent.token, native.token)
-            && now - recent.timeMs <= 20) {
-            duplicate = true;
-            break;
+            && (native.demoTick >= 0 && recent.demoTick >= 0
+                ? native.demoTick == recent.demoTick : now - recent.timeMs <= 20)) {
+            ReleaseSRWLockExclusive(&g_StateLock);
+            return;
         }
-    }
-    if(!duplicate) {
-        g_RecentNativeAudios.push_back(native);
-        while(kMaxRecentRadios < g_RecentNativeAudios.size()) g_RecentNativeAudios.pop_front();
     }
 
     for(auto it = g_PendingSyntheticAudios.begin(); it != g_PendingSyntheticAudios.end();) {
@@ -2068,26 +2065,109 @@ void RecordNativeAudioObservation(int entityIndex, int slot, const char * token,
             ++it;
             continue;
         }
+        native.matchedThrow = IsProjectileRadioSlot(it->slot);
         it = g_PendingSyntheticAudios.erase(it);
-        ++suppressed;
+        if(native.matchedThrow) break;
     }
+    g_RecentNativeAudios.push_back(native);
+    while(kMaxRecentRadios < g_RecentNativeAudios.size()) g_RecentNativeAudios.pop_front();
     ReleaseSRWLockExclusive(&g_StateLock);
-
 }
 
-bool HasRecentNativeAudio(int entityIndex, int slot, const char * token)
+CEntityInstance * ResolveVoiceController(CEntityInstance * source)
 {
-    const ULONGLONG now = GetTickCount64();
-    bool found = false;
-    AcquireSRWLockExclusive(&g_StateLock);
-    PruneRecentNativeAudiosLocked(now, g_LastDemoTick);
-    found = HasRecentNativeAudioLocked(entityIndex, slot, token, g_LastDemoTick);
-    ReleaseSRWLockExclusive(&g_StateLock);
-    return found;
+    if(!source) return nullptr;
+    __try {
+        if(source->IsPlayerPawn()) return GetControllerFromPawn(source);
+        if(source->IsPlayerController()) return source;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return nullptr;
 }
 
-void QueueSyntheticAudio(CEntityInstance * controller, int slot, const char * source)
+bool ResolveNativeGrenadeCue(const char * name, int & outTeam, int & outSlot)
 {
+    outTeam = 0;
+    outSlot = -1;
+    if(nullptr == name || '\0' == name[0]) return false;
+
+    // Stock SAS and Phoenix cues use ct_smoke01 / t_smoke01, without "throw".
+    auto match = EnemyGrenadeVoice::MatchCue(name);
+    if(!match.team && (strchr(name, '/') || strchr(name, '\\'))) {
+        char cue[192] = {};
+        if(NormalizeObservedVoiceCue(name, cue, sizeof(cue)))
+            match = EnemyGrenadeVoice::MatchCue(cue);
+    }
+    if(match.team) {
+        outTeam = match.team;
+        outSlot = match.slot;
+        return true;
+    }
+
+    if(!ContainsInsensitive(name, "radio") && !ContainsInsensitive(name, "voice")
+        && !ContainsInsensitive(name, "fireinthehole")) return false;
+    int slot = -1;
+    GetSoundRadioText(name, slot);
+    if(!IsProjectileRadioSlot(slot)) return false;
+    outSlot = slot;
+    return true;
+}
+
+void ObserveNativeRadioAudio(CEntityInstance * source, const char * name)
+{
+    if(nullptr == name || '\0' == name[0] || IsSuppressedRadioToken(name)) return;
+
+    int voiceTeam = 0;
+    int slot = -1;
+    if(!ResolveNativeGrenadeCue(name, voiceTeam, slot)) {
+        // Only grenade throws can need a fallback in event-only modes.
+        if(GetRadioMode() < 4 && !ContainsInsensitive(name, "throw")) return;
+        GetSoundRadioText(name, slot);
+        if(slot < 0 || IsSuppressedRadioSlot(slot)) return;
+    }
+
+    CEntityInstance * controller = ResolveVoiceController(source);
+    int entityIndex = -1;
+    if(nullptr != controller) {
+        RememberObservedAgentVoice(controller, slot, name);
+        entityIndex = GetEntityIndex(controller);
+    } else if(0 != voiceTeam) {
+        // When an unmuted global voice has no source entity, never let an
+        // opposing-team cue cancel a friendly pending synthetic callout.
+        if(CEntityInstance * pov = GetStablePovController()) {
+            if(EnemyGrenadeVoice::OpposingTeam(voiceTeam, ResolveControllerTeam(pov))) return;
+        }
+    }
+
+    RecordNativeAudioObservation(entityIndex, slot, name);
+}
+
+bool IsImmediateGrenadeVoiceReplacementActive()
+{
+    const int mode = GetRadioMode();
+    return MIRV_POV_FEATURE_ACTIVE("replace_native_grenade_radio")
+        && MIRV_POV_FEATURE_ACTIVE("radio")
+        && HasGameEventHash() && MirvPovSoundCircle_IsHooked()
+        && IsSyntheticAudioEnabled()
+        && (2 == mode || 3 == mode || 4 == mode);
+}
+
+bool EmitSyntheticAudio(const PendingSyntheticAudio & pending);
+
+bool IsEnemyThrow(CEntityInstance * controller, int slot)
+{
+    if(!IsProjectileRadioSlot(slot) || !controller
+        || !MIRV_POV_FEATURE_ACTIVE("mute_enemy_grenade_radio")) return false;
+    auto * pov = GetStablePovController();
+    if(!pov || controller == pov) return false;
+    const int team = ResolveControllerTeam(controller);
+    const int povTeam = ResolveControllerTeam(pov);
+    return EnemyGrenadeVoice::OpposingTeam(team, povTeam);
+}
+
+void QueueSyntheticAudio(CEntityInstance * controller, int slot)
+{
+    if(IsEnemyThrow(controller, slot)) return;
     if(!IsSyntheticAudioEnabled() || nullptr == controller || slot < 0
         || IsSuppressedRadioSlot(slot)) return;
     char cue[192] = {};
@@ -2097,36 +2177,44 @@ void QueueSyntheticAudio(CEntityInstance * controller, int slot, const char * so
 
     const int entityIndex = GetEntityIndex(controller);
     const int controllerHandle = GetControllerHandle(controller);
-    const int sourceEntityIndex = IsSyntheticAudioSpatialized()
-        ? GetAudioSourceEntityIndex(controller)
-        : -1;
-    if(IsSyntheticAudioSpatialized() && sourceEntityIndex < 0) {
-        return;
-    }
-    if(HasRecentNativeAudio(entityIndex, slot, cue)) {
-        return;
-    }
 
     PendingSyntheticAudio pending = {};
     pending.queuedMs = GetTickCount64();
     pending.queuedDemoTick = g_LastDemoTick;
     pending.entityIndex = entityIndex;
-    pending.sourceEntityIndex = sourceEntityIndex;
     pending.controllerHandle = controllerHandle;
     pending.slot = slot;
-    strncpy_s(pending.source, sizeof(pending.source), source ? source : "event", _TRUNCATE);
     strncpy_s(pending.token, sizeof(pending.token), cue, _TRUNCATE);
 
+    // Unmuted enemy calls in all-team mode still have native audio.
+    if(IsProjectileRadioSlot(slot) && IsImmediateGrenadeVoiceReplacementActive()) {
+        auto * pov = GetStablePovController();
+        const int team = ResolveControllerTeam(controller);
+        if(pov && (pov == controller || (IsPlayableTeam(team) && team == ResolveControllerTeam(pov)))
+            && EmitSyntheticAudio(pending)) return;
+    }
+
+    // Match a native cue to just one throw, whichever arrived first.
     AcquireSRWLockExclusive(&g_StateLock);
     PruneRecentNativeAudiosLocked(pending.queuedMs, g_LastDemoTick);
-    for(const PendingSyntheticAudio & recent : g_PendingSyntheticAudios) {
-        if(recent.entityIndex == pending.entityIndex
-            && recent.slot == pending.slot
-            && pending.queuedMs - recent.queuedMs <= kRecentNativeAudioWindowMs
-            && (g_LastDemoTick < 0 || recent.queuedDemoTick < 0
-                || abs(g_LastDemoTick - recent.queuedDemoTick) <= kSyntheticAudioWaitTicks)) {
+    for(RecentNativeAudio & native : g_RecentNativeAudios) {
+        if(NativeAudioMatchesPending(native, pending)) {
+            native.matchedThrow = IsProjectileRadioSlot(slot);
             ReleaseSRWLockExclusive(&g_StateLock);
             return;
+        }
+    }
+    // RecordGrenadeThrowEvent already paired the two event sources.
+    if(!IsProjectileRadioSlot(slot)) {
+        for(const PendingSyntheticAudio & recent : g_PendingSyntheticAudios) {
+            if(recent.entityIndex == pending.entityIndex
+                && recent.slot == pending.slot
+                && pending.queuedMs - recent.queuedMs <= kRecentNativeAudioWindowMs
+                && (g_LastDemoTick < 0 || recent.queuedDemoTick < 0
+                    || abs(g_LastDemoTick - recent.queuedDemoTick) <= kSyntheticAudioWaitTicks)) {
+                ReleaseSRWLockExclusive(&g_StateLock);
+                return;
+            }
         }
     }
     g_PendingSyntheticAudios.push_back(pending);
@@ -2134,18 +2222,34 @@ void QueueSyntheticAudio(CEntityInstance * controller, int slot, const char * so
     ReleaseSRWLockExclusive(&g_StateLock);
 }
 
-void EmitSyntheticAudio(const PendingSyntheticAudio & pending)
+bool EmitSyntheticAudio(const PendingSyntheticAudio & pending)
 {
-    if(!IsSyntheticAudioEnabled()) return;
-    if(IsSyntheticAudioSpatialized() && pending.sourceEntityIndex < 0) {
-        return;
+    if(!MIRV_POV_FEATURE_ACTIVE("radio") || !IsSyntheticAudioEnabled()) return false;
+    CEntityInstance * controller = nullptr;
+    if(pending.entityIndex > 0) {
+        __try {
+            controller = GetEntityFromIndex(pending.entityIndex);
+            if(GetControllerHandle(controller) != pending.controllerHandle) return false;
+        } __except(EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
     }
-    const bool emitted = IsSyntheticAudioSpatialized()
-        ? MirvPovSoundCircle_EmitSoundAtEntity(pending.token, pending.sourceEntityIndex)
-        : MirvPovSoundCircle_EmitSoundGlobal(pending.token);
-    if(!emitted) {
-        return;
+    if(IsProjectileRadioSlot(pending.slot) && MirvPovRadio_MuteEnemyThrow(controller, pending.token))
+        return false;
+    // Resolve the current pawn after the delay. Its previous index may have been reused.
+    if(IsSyntheticAudioSpatialized()) {
+        const int index = GetAudioSourceEntityIndex(controller);
+        if(index >= 0 && MirvPovSoundCircle_EmitSoundAtEntity(pending.token, index)) return true;
     }
+    return MirvPovSoundCircle_EmitSoundGlobal(pending.token);
+}
+
+bool IsSyntheticAudioDue(const PendingSyntheticAudio & pending, ULONGLONG now, int demoTick)
+{
+    // Slow capture can take seconds to advance a few demo ticks.
+    return demoTick >= 0 && pending.queuedDemoTick >= 0
+        ? demoTick - pending.queuedDemoTick >= kSyntheticAudioWaitTicks
+        : now - pending.queuedMs >= kSyntheticAudioWaitMs;
 }
 
 void ProcessPendingSyntheticAudio()
@@ -2156,15 +2260,8 @@ void ProcessPendingSyntheticAudio()
     AcquireSRWLockExclusive(&g_StateLock);
     PruneRecentNativeAudiosLocked(now, g_LastDemoTick);
     for(auto it = g_PendingSyntheticAudios.begin(); it != g_PendingSyntheticAudios.end();) {
-        bool dueByTime = now - it->queuedMs >= kSyntheticAudioWaitMs;
-        bool dueByTick = 0 <= g_LastDemoTick && 0 <= it->queuedDemoTick
-            && g_LastDemoTick >= it->queuedDemoTick + kSyntheticAudioWaitTicks;
-        if(!dueByTime && !dueByTick) {
+        if(!IsSyntheticAudioDue(*it, now, g_LastDemoTick)) {
             ++it;
-            continue;
-        }
-        if(HasRecentNativeAudioLocked(it->entityIndex, it->slot, it->token, g_LastDemoTick)) {
-            it = g_PendingSyntheticAudios.erase(it);
             continue;
         }
         due.push_back(*it);
@@ -2260,11 +2357,11 @@ bool DispatchRadioNotice(
         slot,
         source,
         clientSlot);
-    if(!pushed) return false;
-    if(recordForAutoDedupe) RecordSyntheticRadio(entityIndex, soundFallbackRecord);
-    if(recordForAutoDedupe && IsSyntheticAudioSource(source))
-        QueueSyntheticAudio(controller, slot, source);
-    return true;
+    if(pushed && recordForAutoDedupe) RecordSyntheticRadio(entityIndex, soundFallbackRecord);
+    // A missing HUD during a seek must not silence the replacement voice.
+    if(recordForAutoDedupe && (pushed || IsProjectileRadioSlot(slot)) && IsSyntheticAudioSource(source))
+        QueueSyntheticAudio(controller, slot);
+    return pushed;
 }
 
 bool DispatchGrenadeRadioNotice(
@@ -2699,12 +2796,18 @@ bool IsSuppressedSendAudioMessage(void * message)
 bool IsSuppressedRawAudioMessage(void * message)
 {
     char voice[192] = {};
-    return nullptr != message
-        && DecodeTaggedRadioField(
-            reinterpret_cast<unsigned char *>(message) + 0x48,
-            voice,
-            sizeof(voice))
-        && IsSuppressedRadioToken(voice);
+    if(!message) return false;
+    __try {
+        auto * data = static_cast<unsigned char *>(message);
+        if(!DecodeTaggedRadioField(data + 0x48, voice, sizeof(voice))) return false;
+        if(IsSuppressedRadioToken(voice)) return true;
+        const int index = *reinterpret_cast<int *>(data + 0x58);
+        // Never guess the adjacent player or default to the observer for muting.
+        auto * entity = index > 0 && index <= 0x7ffe ? GetEntityFromIndex(index) : nullptr;
+        return MirvPovRadio_ShouldSuppressNativeThrow(entity, voice);
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 bool DecodeSendAudioToken(void * message, char * output, size_t outputSize)
@@ -2805,11 +2908,16 @@ void HandleSendAudioToken(const char * token)
 {
     if(nullptr == token || '\0' == token[0]) return;
     int mode = GetRadioMode();
+    if(mode >= 1 && mode <= 3) {
+        ObserveNativeRadioAudio(nullptr, token);
+        return;
+    }
     if(4 != mode && 5 != mode && 6 != mode) return;
 
     int slot = -1;
     const char * body = GetSoundRadioText(token, slot);
     if(nullptr == body || slot < 0) {
+        ObserveNativeRadioAudio(nullptr, token);
         return;
     }
     if(IsSuppressedRadioSlot(slot)) {
@@ -2822,7 +2930,7 @@ void HandleSendAudioToken(const char * token)
     // Record native audio before mode4's projectile filter.  In mode4 the
     // native projectile text path is intentionally ignored, but its audio is
     // still authoritative and must cancel the delayed synthetic cue.
-    RecordNativeAudioObservation(entityIndex, slot, token, "SendAudio");
+    RecordNativeAudioObservation(entityIndex, slot, token);
     if(4 == mode && IsProjectileRadioSlot(slot)) {
         return;
     }
@@ -2863,6 +2971,7 @@ __int64 __fastcall New_SendAudioEmitter(void * message)
     if(decoded) {
         strncpy_s(g_LastSendAudioToken, sizeof(g_LastSendAudioToken), token, _TRUNCATE);
         g_LastSendAudioTimeMs = GetTickCount64();
+        if(MirvPovRadio_ShouldSuppressNativeThrow(nullptr, token)) return 0;
         HandleSendAudioToken(token);
     }
     return nullptr != g_OrgSendAudioEmitter
@@ -2896,6 +3005,7 @@ __int64 __fastcall New_SendAudioParser(void * message)
     if(decoded) {
         strncpy_s(g_LastSendAudioToken, sizeof(g_LastSendAudioToken), token, _TRUNCATE);
         g_LastSendAudioTimeMs = GetTickCount64();
+        if(MirvPovRadio_ShouldSuppressNativeThrow(nullptr, token)) return 0;
         suppressOriginal = IsSuppressedRadioToken(token);
         HandleSendAudioToken(token);
     }
@@ -2912,6 +3022,23 @@ void HandleRawAudioMessage(void * message)
 {
     if(nullptr == message) return;
     int mode = GetRadioMode();
+    if(mode >= 1 && mode <= 3) {
+        char voice[192] = {};
+        bool decoded = false;
+        int rawEntityIndex = -1;
+        __try {
+            auto * data = reinterpret_cast<unsigned char *>(message);
+            decoded = DecodeTaggedRadioField(data + 0x48, voice, sizeof(voice));
+            rawEntityIndex = *reinterpret_cast<int *>(data + 0x58);
+        } __except(EXCEPTION_EXECUTE_HANDLER) {
+            decoded = false;
+            rawEntityIndex = -1;
+        }
+        if(decoded) {
+            ObserveNativeRadioAudio(ResolveRawAudioController(rawEntityIndex), voice);
+        }
+        return;
+    }
     if(4 != mode && 5 != mode && 6 != mode) return;
 
     // IDA's CCSUsrMsg_RawAudio formatter reads voice_filename directly from
@@ -2965,6 +3092,9 @@ void HandleRawAudioMessage(void * message)
     }
 
     if(nullptr == body || slot < 0) {
+        if(0 != strcmp(voice, "<decode-failed>")) {
+            ObserveNativeRadioAudio(ResolveRawAudioController(rawEntityIndex), voice);
+        }
         return;
     }
     if(IsSuppressedRadioSlot(slot) || IsSuppressedRadioToken(voice)) {
@@ -2979,7 +3109,7 @@ void HandleRawAudioMessage(void * message)
     // the controller can be resolved so native audio reliably cancels the
     // delayed synthetic cue.
     int entityIndex = nullptr != controller ? GetEntityIndex(controller) : rawEntityIndex;
-    RecordNativeAudioObservation(entityIndex, slot, voice, "RawAudio");
+    RecordNativeAudioObservation(entityIndex, slot, voice);
     if(4 == mode && IsProjectileRadioSlot(slot)) {
         return;
     }
@@ -3019,6 +3149,7 @@ __int64 __fastcall New_SendAudioDispatch(void * owner, void * message)
     bool suppressOriginal = false;
     if(decoded) {
         strncpy_s(g_LastSendAudioToken, sizeof(g_LastSendAudioToken), token, _TRUNCATE);
+        if(MirvPovRadio_ShouldSuppressNativeThrow(nullptr, token)) return 0;
         suppressOriginal = IsSuppressedRadioToken(token);
         HandleSendAudioToken(token);
     } else {
@@ -3040,10 +3171,10 @@ __int64 __fastcall New_RawAudioHandler(void * owner, void * message)
     }
     if(!IsExpectedDelegateOwner(owner, g_RawAudioVtable) && nullptr == message) return 0;
     const bool suppressOriginal = IsSuppressedRawAudioMessage(message);
-    HandleRawAudioMessage(message);
     if(suppressOriginal) {
         return 0;
     }
+    HandleRawAudioMessage(message);
     return nullptr != g_OrgRawAudioHandler
         ? g_OrgRawAudioHandler(owner, message)
         : 0;
@@ -3060,10 +3191,10 @@ __int64 __fastcall New_RawAudioFormatter(void * owner, void * message)
         return nullptr != g_OrgRawAudioFormatter ? g_OrgRawAudioFormatter(owner, message) : 0;
     }
     const bool suppressOriginal = IsSuppressedRawAudioMessage(message);
-    HandleRawAudioMessage(message);
     if(suppressOriginal) {
         return 0;
     }
+    HandleRawAudioMessage(message);
     return nullptr != g_OrgRawAudioFormatter
         ? g_OrgRawAudioFormatter(owner, message)
         : 0;
@@ -3221,6 +3352,57 @@ void __fastcall New_RadioTextHandler(void * owner, void * message)
 }
 
 } // namespace
+
+bool MirvPovRadio_ShouldSuppressNativeThrow(CEntityInstance * source, const char * name)
+{
+    if(!name || '\0' == name[0]) return false;
+    const bool muteEnemy = MIRV_POV_FEATURE_ACTIVE("mute_enemy_grenade_radio");
+    const bool replaceFriendly = IsImmediateGrenadeVoiceReplacementActive();
+    if(!muteEnemy && !replaceFriendly) return false;
+
+    int voiceTeam = 0;
+    int slot = -1;
+    if(!ResolveNativeGrenadeCue(name, voiceTeam, slot)) return false;
+
+    CEntityInstance * controller = ResolveVoiceController(source);
+    auto * pov = GetStablePovController();
+    if(controller) {
+        RememberObservedAgentVoice(controller, slot, name);
+        if(!pov) return false;
+        if(controller == pov) return replaceFriendly;
+        const int team = ResolveControllerTeam(controller);
+        const int povTeam = ResolveControllerTeam(pov);
+        if(EnemyGrenadeVoice::OpposingTeam(team, povTeam)) return muteEnemy;
+        if(IsPlayableTeam(team) && team == povTeam) return replaceFriendly;
+        return false;
+    }
+
+    if(!voiceTeam || !pov) return false;
+    const int povTeam = ResolveControllerTeam(pov);
+    if(EnemyGrenadeVoice::OpposingTeam(voiceTeam, povTeam)) return muteEnemy;
+    if(IsPlayableTeam(povTeam) && voiceTeam == povTeam) return replaceFriendly;
+    return false;
+}
+
+void MirvPovRadio_ClearPendingSyntheticAudio()
+{
+    AcquireSRWLockExclusive(&g_StateLock);
+    g_PendingSyntheticAudios.clear();
+    ReleaseSRWLockExclusive(&g_StateLock);
+}
+
+bool MirvPovRadio_MuteEnemyThrow(CEntityInstance * source, const char * name)
+{
+    if(!name || !MIRV_POV_FEATURE_ACTIVE("mute_enemy_grenade_radio")) return false;
+    int voiceTeam = 0;
+    int slot = -1;
+    if(!ResolveNativeGrenadeCue(name, voiceTeam, slot)) return false;
+    if(auto * controller = ResolveVoiceController(source)) return IsEnemyThrow(controller, slot);
+    if(!voiceTeam) return false;
+    auto * pov = GetStablePovController();
+    if(!pov) return false;
+    return EnemyGrenadeVoice::OpposingTeam(voiceTeam, ResolveControllerTeam(pov));
+}
 
 void MirvPovRadio_HandleEntityAdded(CEntityInstance * entity, int handle)
 {
@@ -3600,16 +3782,18 @@ void MirvPovRadio_HandleGameEventSnapshot(MirvPovFeedbackEvent * event)
                 g_LastSoundControllerSlot = slot;
                 g_LastSoundControllerTimeMs = GetTickCount64();
             }
-            if(!body || slot < 0) return;
+            if(slot < 0) return;
             int demoTick = -1;
             g_MirvTime.GetCurrentDemoTick(demoTick);
             if(!RecordGrenadeThrowEvent(controllerHandle, slot, grenadeThrown, demoTick)) return;
+            if(!body) {
+                if(IsImmediateGrenadeVoiceReplacementActive()) QueueSyntheticAudio(controller, slot);
+                return;
+            }
             if(4 == mode && ConsumeRecentNativeForEvent(controllerEntityIndex, source)) return;
             if((4 == mode || 5 == mode || 6 == mode)
                 && ConsumeRecentSyntheticForFallback(controllerEntityIndex, source)) return;
-            // Modes 2 and 3 are fully synthetic game-event modes, so the
-            // grenade notice must also enqueue its voice cue. Mode 4 uses the
-            // same delayed queue to let native SendAudio / RawAudio cancel it.
+            // Modes 2..4 support immediate replacement and delayed fallback.
             DispatchGrenadeRadioNotice(
                 controller,
                 slot,
@@ -3655,9 +3839,17 @@ void MirvPovRadio_HandleGameEventSnapshot(MirvPovFeedbackEvent * event)
 void MirvPovRadio_HandleSoundEvent(CEntityInstance * sourcePawn, const char * soundName)
 {
     if(!MIRV_POV_FEATURE_ACTIVE("radio") || nullptr == soundName) return;
-    int mode = GetRadioMode();
-    if(4 != mode && 5 != mode && 6 != mode) return;
     strncpy_s(g_LastSoundName, sizeof(g_LastSoundName), soundName, _TRUNCATE);
+
+    int mode = GetRadioMode();
+    // Always observe native throw/radio sound events in active radio modes
+    // (including default mode 2) so demos shipping native audio cancel the
+    // delayed synthetic fallback instead of doubling voices.
+    if(mode >= 1 && mode <= 6) {
+        ObserveNativeRadioAudio(sourcePawn, soundName);
+    }
+
+    if(4 != mode && 5 != mode && 6 != mode) return;
 
     int slot = -1;
     const char * body = GetSoundRadioText(soundName, slot);
@@ -3714,8 +3906,8 @@ void MirvPovRadio_HandleSoundEvent(CEntityInstance * sourcePawn, const char * so
 
 void MirvPovRadio_OnDemoTick(int demoTick)
 {
-    if(g_LastDemoTick >= 0 && demoTick + 2 < g_LastDemoTick)
-        MirvPovRadio_Reset("demo rewind/seek");
+    if(g_LastDemoTick >= 0 && (demoTick < g_LastDemoTick || demoTick - g_LastDemoTick > 16))
+        MirvPovRadio_ResetDemoState();
     g_LastDemoTick = demoTick;
     ProcessPendingSyntheticAudio();
     if(!IsProjectileScanFallbackEnabled()) {
@@ -3854,9 +4046,7 @@ CON_COMMAND(mirv_pov_radio_audio, "Toggle delayed synthetic radio audio fallback
         }
         if(0 == strcmp(value, "0") || 0 == _stricmp(value, "off") || 0 == _stricmp(value, "false")) {
             InterlockedExchange(&g_SyntheticAudioEnabled, 0);
-            AcquireSRWLockExclusive(&g_StateLock);
-            g_PendingSyntheticAudios.clear();
-            ReleaseSRWLockExclusive(&g_StateLock);
+            MirvPovRadio_ClearPendingSyntheticAudio();
             MIRV_POV_DIAGNOSTIC_MESSAGE("mirv_pov_radio_audio 0: synthetic audio disabled and pending cues cleared.\n");
             return;
         }
@@ -3904,7 +4094,7 @@ bool MirvPovRadio_Configure(const char *name,int value) {
     if(!strcmp(name,"radio_projectile_scan")) {InterlockedExchange(&g_ProjectileScanFallback,value);MirvPovRadio_Reset("projectile scan changed");}
     else if(!strcmp(name,"radio_audio")) {
         InterlockedExchange(&g_SyntheticAudioEnabled,value);
-        if(!value) {AcquireSRWLockExclusive(&g_StateLock);g_PendingSyntheticAudios.clear();ReleaseSRWLockExclusive(&g_StateLock);}
+        if(!value) MirvPovRadio_ClearPendingSyntheticAudio();
     }
     else if(!strcmp(name,"radio_audio_spatial"))InterlockedExchange(&g_SyntheticAudioSpatialized,value);
     else return false;

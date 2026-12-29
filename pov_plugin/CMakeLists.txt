@@ -18,6 +18,7 @@ add_library(pov_plugin MODULE PovPlugin.cpp PovPluginApi.h PovNativeRuntime.cpp
     ../AfxHookSource2/MirvPovBuyMenu.cpp
     ../AfxHookSource2/MirvPovSoundCircle.cpp
     ../AfxHookSource2/MirvPovRadio.cpp
+    ../AfxHookSource2/EnemyGrenadeVoice.h
     ../AfxHookSource2/MirvPovDeathPanel.cpp
     ../AfxHookSource2/MirvPovDeathCam.cpp
     ../AfxHookSource2/MirvPovMvpMusic.cpp

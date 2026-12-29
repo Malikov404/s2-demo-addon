@@ -9,6 +9,7 @@ license scope.
 This scope includes:
 
 - source files in this directory whose names begin with `MirvPov`;
+- `EnemyGrenadeVoice.h`, used to recognize grenade throw radio calls;
 - `MirvVoicePolicy.h`, used by this fork's POV voice-selection integration;
 - the separate implementation in `../pov_plugin/PovPlugin.cpp`,
   `PovNativeRuntime.cpp` / `PovNativeBindings.cpp`, its CMake build,

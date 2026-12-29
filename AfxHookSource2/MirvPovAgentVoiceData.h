@@ -1,4 +1,5 @@
 #pragma once
+#include <iterator>
 
 // Derived from the 2026-09-23 CS2 items_game, shared response criteria,
 // and Radio.* response groups intersected with shipped sound events.
@@ -149,199 +150,203 @@ static constexpr Agent kAgents[] = {
     {5602, "sas"}, // ctm_sas_variantg
 };
 
-// Columns: smoke, flashbang, HE, molotov/incendiary, decoy.
-struct Throws { const char * family; const char * stems[5][8]; };
+// Smoke, flashbang, HE, Molotov, decoy, optional CT incendiary.
+static constexpr int kThrowSlots[] = {101, 102, 103, 104, 106, 105};
+struct Throws { const char * family; int team; const char * stems[std::size(kThrowSlots)][8]; };
 static constexpr Throws kThrows[] = {
-    {"balkan", {
+    {"balkan", 2, {
         {"t_smoke01", "t_smoke02", "t_smoke03"},
         {"t_flashbang01", "t_flashbang02", "t_flashbang03"},
         {"t_grenade01", "t_grenade02", "t_grenade04"},
         {"t_molotov01", "t_molotov02", "t_molotov04"},
         {"t_decoy01", "t_decoy02", "t_decoy03"},
     }},
-    {"balkan_epic", {
+    {"balkan_epic", 2, {
         {"throwing_smoke_01", "throwing_smoke_02", "throwing_smoke_03"},
         {"throwing_flashbang_01", "throwing_flashbang_02", "throwing_flashbang_03"},
         {"throwing_grenade_01", "throwing_grenade_02", "throwing_grenade_03"},
         {"throwing_molotov_01", "throwing_molotov_02", "throwing_molotov_03", "throwing_molotov_04", "throwing_molotov_05"},
         {"throwing_decoy_01", "throwing_decoy_02", "throwing_decoy_03", "throwing_decoy_04"},
     }},
-    {"fbihrt", {
+    {"fbihrt", 3, {
         {"ct_smoke01", "ct_smoke02", "ct_smoke04"},
         {"ct_flashbang01", "ct_flashbang02", "ct_flashbang03"},
         {"ct_grenade01", "ct_grenade02", "ct_grenade03"},
         {"ct_molotov02", "ct_molotov03", "ct_molotov04"},
         {"ct_decoy01", "ct_decoy02", "ct_decoy03"},
     }},
-    {"fbihrt_epic", {
+    {"fbihrt_epic", 3, {
         {"throwing_smoke_01", "throwing_smoke_02", "throwing_smoke_03", "throwing_smoke_04", "throwing_smoke_05", "throwing_smoke_06"},
         {"throwing_flashbang_01", "throwing_flashbang_02", "throwing_flashbang_03", "throwing_flashbang_04", "throwing_flashbang_05", "throwing_flashbang_06"},
         {"throwing_grenade_01", "throwing_grenade_02", "throwing_grenade_03", "throwing_grenade_04", "throwing_grenade_05", "throwing_grenade_06", "throwing_grenade_07"},
         {"throwing_molotov_01", "throwing_molotov_02", "throwing_molotov_03", "throwing_molotov_04"},
         {"throwing_decoy_01", "throwing_decoy_02", "throwing_decoy_03"},
+        {"throwing_fire_01", "throwing_fire_02", "throwing_fire_03"},
     }},
-    {"gendarmerie_fem", {
+    {"gendarmerie_fem", 3, {
         {"ff1_throwing_smoke_01", "ff1_throwing_smoke_02", "ff1_throwing_smoke_03"},
         {"ff1_throwing_flashbang_01", "ff1_throwing_flashbang_02", "ff1_throwing_flashbang_03"},
         {"ff1_throwing_grenade_01", "ff1_throwing_grenade_02", "ff1_throwing_grenade_03"},
         {"ff1_throwing_molotov_01", "ff1_throwing_molotov_02", "ff1_throwing_molotov_03"},
         {"ff1_throwing_decoy_01", "ff1_throwing_decoy_02", "ff1_throwing_decoy_03"},
     }},
-    {"gendarmerie_fem_epic", {
+    {"gendarmerie_fem_epic", 3, {
         {"ff2_throwing_smoke_01", "ff2_throwing_smoke_02", "ff2_throwing_smoke_03"},
         {"ff2_throwing_flashbang_01", "ff2_throwing_flashbang_02", "ff2_throwing_flashbang_03"},
         {"ff2_throwing_grenade_01", "ff2_throwing_grenade_02", "ff2_throwing_grenade_03"},
         {"ff2_throwing_molotov_01", "ff2_throwing_molotov_02", "ff2_throwing_molotov_03"},
         {"ff2_throwing_decoy_01", "ff2_throwing_decoy_02", "ff2_throwing_decoy_03"},
+        {"ff2_throwing_fire_01", "ff2_throwing_fire_02", "ff2_throwing_fire_03"},
     }},
-    {"gendarmerie_male", {
+    {"gendarmerie_male", 3, {
         {"fm1_throwing_smoke_01", "fm1_throwing_smoke_02", "fm1_throwing_smoke_03"},
         {"fm1_throwing_flashbang_01", "fm1_throwing_flashbang_02", "fm1_throwing_flashbang_03"},
         {"fm1_throwing_grenade_01", "fm1_throwing_grenade_02", "fm1_throwing_grenade_03"},
         {"fm1_throwing_molotov_01", "fm1_throwing_molotov_02", "fm1_throwing_molotov_03"},
         {"fm1_throwing_decoy_01", "fm1_throwing_decoy_02", "fm1_throwing_decoy_03"},
     }},
-    {"gsg9", {
+    {"gsg9", 3, {
         {"ct_smoke01", "ct_smoke02", "ct_smoke03"},
         {"ct_flashbang01", "ct_flashbang02", "ct_flashbang03"},
         {"ct_grenade01", "ct_grenade03", "ct_grenade02"},
         {"ct_molotov01", "ct_molotov02", "ct_molotov03"},
         {"ct_decoy01", "ct_decoy02", "ct_decoy03"},
     }},
-    {"jungle_fem", {
+    {"jungle_fem", 2, {
         {"aff1_throwing_smoke_01", "aff1_throwing_smoke_02", "aff1_throwing_smoke_03"},
         {"aff1_throwing_flashbang_01", "aff1_throwing_flashbang_02", "aff1_throwing_flashbang_03"},
         {"aff1_throwing_grenade_01", "aff1_throwing_grenade_02", "aff1_throwing_grenade_03"},
         {"aff1_throwing_molotov_01", "aff1_throwing_molotov_02", "aff1_throwing_molotov_03"},
         {"aff1_throwing_decoy_01", "aff1_throwing_decoy_02", "aff1_throwing_decoy_03"},
     }},
-    {"jungle_fem_epic", {
+    {"jungle_fem_epic", 2, {
         {"aff1_throwing_smoke_01", "aff1_throwing_smoke_02", "aff1_throwing_smoke_03"},
         {"aff1_throwing_flashbang_01", "aff1_throwing_flashbang_02", "aff1_throwing_flashbang_03"},
         {"aff1_throwing_grenade_01", "aff1_throwing_grenade_02", "aff1_throwing_grenade_03"},
         {"aff1_throwing_molotov_01", "aff1_throwing_molotov_02", "aff1_throwing_molotov_03"},
         {"aff1_throwing_decoy_01", "aff1_throwing_decoy_02", "aff1_throwing_decoy_03"},
     }},
-    {"jungle_male", {
+    {"jungle_male", 2, {
         {"afm1_throwing_smoke_01", "afm1_throwing_smoke_02", "afm1_throwing_smoke_03"},
         {"afm1_throwing_flashbang_01", "afm1_throwing_flashbang_02", "afm1_throwing_flashbang_03"},
         {"afm1_throwing_grenade_01", "afm1_throwing_grenade_02", "afm1_throwing_grenade_03"},
         {"afm1_throwing_molotov_01", "afm1_throwing_molotov_02", "afm1_throwing_molotov_03"},
         {"afm1_throwing_decoy_01", "afm1_throwing_decoy_02", "afm1_throwing_decoy_03"},
     }},
-    {"jungle_male_epic", {
+    {"jungle_male_epic", 2, {
         {"afm2_throwing_smoke_01", "afm2_throwing_smoke_02", "afm2_throwing_smoke_03"},
         {"afm2_throwing_flashbang_01", "afm2_throwing_flashbang_02", "afm2_throwing_flashbang_03"},
         {"afm2_throwing_grenade_01", "afm2_throwing_grenade_02", "afm2_throwing_grenade_03"},
         {"afm2_throwing_molotov_01", "afm2_throwing_molotov_02", "afm2_throwing_molotov_03"},
         {"afm2_throwing_decoy_01", "afm2_throwing_decoy_02", "afm2_throwing_decoy_03"},
     }},
-    {"leet", {
+    {"leet", 2, {
         {"t_smoke01", "t_smoke02", "t_smoke03"},
         {"t_flashbang01", "t_flashbang03", "t_flashbang04"},
         {"t_grenade01", "t_grenade02", "t_grenade03", "t_grenade05"},
         {"t_molotov01", "t_molotov02", "t_molotov04", "t_molotov05"},
         {"t_decoy01", "t_decoy02", "t_decoy03"},
     }},
-    {"leet_epic", {
+    {"leet_epic", 2, {
         {"throwing_smoke_01", "throwing_smoke_02", "throwing_smoke_03", "throwing_smoke_04", "throwing_smoke_05", "throwing_smoke_06"},
         {"throwing_flashbang_01", "throwing_flashbang_02", "throwing_flashbang_03"},
         {"throwing_grenade_01", "throwing_grenade_02", "throwing_grenade_03"},
         {"throwing_molotov_01", "throwing_molotov_02", "throwing_molotov_03", "throwing_molotov_04"},
         {"throwing_decoy_01", "throwing_decoy_02", "throwing_decoy_03"},
     }},
-    {"phoenix", {
+    {"phoenix", 2, {
         {"t_smoke01", "t_smoke02", "t_smoke03"},
         {"t_flashbang01", "t_flashbang02", "t_flashbang03"},
         {"t_grenade02", "t_grenade04", "t_grenade05"},
         {"t_molotov01", "t_molotov02", "t_molotov03", "t_molotov04", "t_molotov05", "t_molotov07"},
         {"t_decoy01", "t_decoy02", "t_decoy03"},
     }},
-    {"professional", {
+    {"professional", 2, {
         {"t_smoke01", "t_smoke03", "t_smoke04", "t_smoke05"},
         {"t_flashbang01", "t_flashbang03", "t_flashbang04"},
         {"t_grenade01", "t_grenade02", "t_grenade05", "t_grenade06"},
         {"t_molotov01", "t_molotov03", "t_molotov04", "t_molotov08", "t_molotov11"},
         {"t_decoy01", "t_decoy02", "t_decoy03"},
     }},
-    {"professional_epic", {
+    {"professional_epic", 2, {
         {"throwing_smoke_01", "throwing_smoke_02", "throwing_smoke_03"},
         {"throwing_flashbang_01", "throwing_flashbang_02", "throwing_flashbang_03"},
         {"throwing_grenade_01", "throwing_grenade_02", "throwing_grenade_03"},
         {"throwing_molotov_01", "throwing_molotov_02", "throwing_molotov_03", "throwing_molotov_04"},
         {"throwing_decoy_01", "throwing_decoy_02", "throwing_decoy_03"},
     }},
-    {"professional_fem", {
+    {"professional_fem", 2, {
         {"throwing_smoke_01", "throwing_smoke_02", "throwing_smoke_03", "throwing_smoke_04"},
         {"throwing_flashbang_01", "throwing_flashbang_02", "throwing_flashbang_03", "throwing_flashbang_04"},
         {"throwing_grenade_02", "throwing_grenade_03"},
         {"throwing_molotov_01", "throwing_molotov_02", "throwing_molotov_03", "throwing_molotov_04"},
         {"throwing_decoy_02", "throwing_decoy_03"},
     }},
-    {"sas", {
+    {"sas", 3, {
         {"ct_smoke01", "ct_smoke02", "ct_smoke03"},
         {"ct_flashbang01", "ct_flashbang02", "ct_flashbang03"},
         {"ct_grenade01", "ct_grenade03", "ct_grenade04", "ct_grenade05"},
         {"ct_molotov01", "ct_molotov02", "ct_molotov03", "ct_molotov04"},
         {"ct_decoy01", "ct_decoy02", "ct_decoy03"},
     }},
-    {"seal", {
+    {"seal", 3, {
         {"ct_smoke01", "ct_smoke02", "ct_smoke03"},
         {"ct_flashbang01", "ct_flashbang02", "ct_flashbang03"},
         {"ct_grenade01", "ct_grenade02", "ct_grenade03", "ct_grenade04"},
         {"ct_molotov01", "ct_molotov02", "ct_molotov03"},
         {"ct_decoy01", "ct_decoy02", "ct_decoy03"},
     }},
-    {"seal_diver_01", {
+    {"seal_diver_01", 3, {
         {"am1_throwing_smoke_01", "am1_throwing_smoke_02", "am1_throwing_smoke_03"},
         {"am1_throwing_flashbang_01", "am1_throwing_flashbang_02", "am1_throwing_flashbang_03"},
         {"am1_throwing_grenade_01", "am1_throwing_grenade_02", "am1_throwing_grenade_03"},
         {"am1_throwing_molotov_01", "am1_throwing_molotov_02", "am1_throwing_molotov_03"},
         {"am1_throwing_decoy_01", "am1_throwing_decoy_02", "am1_throwing_decoy_03"},
     }},
-    {"seal_diver_02", {
+    {"seal_diver_02", 3, {
         {"am1_throwing_smoke_01", "am1_throwing_smoke_02", "am1_throwing_smoke_03"},
         {"am1_throwing_flashbang_01", "am1_throwing_flashbang_02", "am1_throwing_flashbang_03"},
         {"am1_throwing_grenade_01", "am1_throwing_grenade_02", "am1_throwing_grenade_03"},
         {"am1_throwing_molotov_01", "am1_throwing_molotov_02", "am1_throwing_molotov_03"},
         {"am1_throwing_decoy_01", "am1_throwing_decoy_02", "am1_throwing_decoy_03"},
     }},
-    {"seal_diver_03", {
+    {"seal_diver_03", 3, {
         {"am3_throwing_smoke_01", "am3_throwing_smoke_02", "am3_throwing_smoke_03"},
         {"am3_throwing_flashbang_01", "am3_throwing_flashbang_02", "am3_throwing_flashbang_03"},
         {"am3_throwing_grenade_01", "am3_throwing_grenade_02", "am3_throwing_grenade_03"},
         {"am3_throwing_molotov_01", "am3_throwing_molotov_02", "am3_throwing_molotov_03"},
         {"am3_throwing_decoy_01", "am3_throwing_decoy_02", "am3_throwing_decoy_03"},
     }},
-    {"seal_epic", {
+    {"seal_epic", 3, {
         {"throwing_smoke_01", "throwing_smoke_02", "throwing_smoke_03", "throwing_smoke_04", "throwing_smoke_05", "throwing_smoke_06"},
         {"throwing_flashbang_01", "throwing_flashbang_02", "throwing_flashbang_03"},
         {"throwing_grenade_01", "throwing_grenade_02", "throwing_grenade_03"},
         {"throwing_molotov_01", "throwing_molotov_02", "throwing_molotov_03"},
         {"throwing_decoy_01", "throwing_decoy_02", "throwing_decoy_03"},
+        {"throwing_fire_01", "throwing_fire_02", "throwing_fire_03"},
     }},
-    {"seal_fem", {
+    {"seal_fem", 3, {
         {"af1_throwing_smoke_01", "af1_throwing_smoke_02", "af1_throwing_smoke_03"},
         {"af1_throwing_flashbang_03"},
         {"af1_throwing_grenade_01", "af1_throwing_grenade_02", "af1_throwing_grenade_03"},
         {"af1_throwing_molotov_01", "af1_throwing_molotov_02", "af1_throwing_molotov_03"},
         {"af1_throwing_decoy_01", "af1_throwing_decoy_02", "af1_throwing_decoy_03"},
     }},
-    {"swat", {
+    {"swat", 3, {
         {"ct_smoke01", "ct_smoke02", "ct_smoke03"},
         {"ct_flashbang01", "ct_flashbang02", "ct_flashbang03"},
         {"ct_grenade01", "ct_grenade04", "ct_grenade05", "ct_grenade06"},
         {"ct_molotov01", "ct_molotov02", "ct_molotov03", "ct_molotov04"},
         {"ct_decoy01", "ct_decoy02", "ct_decoy03"},
     }},
-    {"swat_epic", {
+    {"swat_epic", 3, {
         {"throwing_smoke_01", "throwing_smoke_02", "throwing_smoke_03", "throwing_smoke_04"},
         {"throwing_flashbang_01", "throwing_flashbang_02", "throwing_flashbang_03", "throwing_flashbang_04"},
         {"throwing_grenade_01", "throwing_grenade_02", "throwing_grenade_03", "throwing_grenade_04"},
         {"throwing_molotov_01", "throwing_molotov_02", "throwing_molotov_03", "throwing_molotov_04"},
         {"throwing_decoy_01", "throwing_decoy_02", "throwing_decoy_03"},
     }},
-    {"swat_fem", {
+    {"swat_fem", 3, {
         {"throwing_smoke_01", "throwing_smoke_02", "throwing_smoke_03"},
         {"throwing_flashbang_01", "throwing_flashbang_03"},
         {"throwing_grenade_02", "throwing_grenade_03"},

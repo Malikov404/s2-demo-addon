@@ -62,6 +62,24 @@ still determines when to show the report. Voice location can become ready
 after localization initializes. Check master off/on, a second demo and
 round-end feedback using the same host and DLL you plan to ship.
 
+Grenade radio uses the observed player's team. By default, opposing throw calls
+are muted and friendly throw calls play immediately at the thrower's position.
+When the pawn is unavailable, playback falls back to a global voice. Grenade
+effects, manual radio, bomb notices and player voice chat have separate paths.
+
+The following switches take effect immediately. Both default to 1.
+
+```text
+mirv_pov_debug_feature mute_enemy_grenade_radio 0
+mirv_pov_debug_feature replace_native_grenade_radio 0
+```
+
+The first switch permits native enemy calls. The second keeps native friendly
+calls and waits up to 18 demo ticks for matching audio before filling a missing
+call (300 ms when demo ticks are unavailable). Changing either switch clears
+pending calls. To check playback, compare self and teammate throws, two quick
+flashes, slow capture, a seek and a POV change with radar sound circles off.
+
 Use the binary and source ZIPs for the same tag when testing a published
 release. The development branch can contain fixes newer than that tag.
 

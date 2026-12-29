@@ -286,30 +286,44 @@ void __fastcall New_DoStartSoundEvent(void * soundOpGameSystem, void * netMessag
     } __except(EXCEPTION_EXECUTE_HANDLER) {
     }
 
+    const bool checkSuppress = MIRV_POV_FEATURE_ACTIVE("mute_enemy_grenade_radio")
+        || MIRV_POV_FEATURE_ACTIVE("replace_native_grenade_radio");
+    const bool checkRadio = MIRV_POV_FEATURE_ACTIVE("radio");
+    const bool checkSoundCircle = MIRV_POV_FEATURE_ACTIVE("soundcircle");
+    void * soundEventInterface = nullptr;
+    ResolveSoundEventId_t resolveEventId = nullptr;
+    char soundName[256] = {};
+    if(0 != eventHash && (checkSuppress || checkRadio || checkSoundCircle)) {
+        __try {
+            soundEventInterface = GetSoundEventInterface();
+            if(nullptr != soundEventInterface) {
+                void ** vtable = *reinterpret_cast<void ***>(soundEventInterface);
+                auto getName = reinterpret_cast<GetSoundEventName_t>(vtable[2]);
+                resolveEventId = reinterpret_cast<ResolveSoundEventId_t>(vtable[0]);
+                const char * resolved = nullptr != getName ? getName(soundEventInterface, eventHash) : nullptr;
+                if(nullptr != resolved && '\0' != resolved[0]) {
+                    // Keep a stable copy across native playback.
+                    if(0 != strncpy_s(soundName, sizeof(soundName), resolved, _TRUNCATE)) soundName[0] = '\0';
+                    else if(checkSuppress && MirvPovRadio_ShouldSuppressNativeThrow(sourcePawn, soundName)) return;
+                }
+            }
+        } __except(EXCEPTION_EXECUTE_HANDLER) {
+            // Preserve native playback if the event cannot be resolved.
+            soundName[0] = '\0';
+        }
+    }
+
     g_OrgDoStartSoundEvent(soundOpGameSystem, netMessage);
 
-    if(!MIRV_POV_FEATURE_ACTIVE("soundcircle") || 0 == eventHash) return;
-
+    if('\0' == soundName[0]) return;
     __try {
-        void * soundEventInterface = GetSoundEventInterface();
-        if(nullptr == soundEventInterface) return;
-        void ** vtable = *reinterpret_cast<void ***>(soundEventInterface);
-        auto getName = reinterpret_cast<GetSoundEventName_t>(vtable[2]);
-        auto resolveEventId = reinterpret_cast<ResolveSoundEventId_t>(vtable[0]);
-        if(nullptr == getName || nullptr == resolveEventId) return;
+        // Demos can carry radio audio without a pawn, even with radar circles off.
+        if(checkRadio) MirvPovRadio_HandleSoundEvent(sourcePawn, soundName);
 
-        const char * name = getName(soundEventInterface, eventHash);
-        if(nullptr == name) return;
+        if(!checkSoundCircle || nullptr == resolveEventId) return;
+        if(!isPov || nullptr == sourcePawn || g_NativeProducerSeen.load() || nullptr == strstr(soundName, ".Step")) return;
 
-        // Radio/throw/bomb sound events can be emitted with an entity index
-        // that is not a player pawn (or -1 in demos).  Let the radio layer
-        // consume the name and use its POV/controller fallback; radar sound
-        // synthesis below still requires a resolved pawn.
-        MirvPovRadio_HandleSoundEvent(sourcePawn, name);
-
-        if(!isPov || nullptr == sourcePawn || g_NativeProducerSeen.load() || nullptr == strstr(name, ".Step")) return;
-
-        uint32_t eventId = resolveEventId(soundEventInterface, name, true);
+        uint32_t eventId = resolveEventId(soundEventInterface, soundName, true);
         if(0 == eventId) return;
         int radius = GetNativeSoundRadius(soundEventInterface, eventId);
         if(radius < 1) return;

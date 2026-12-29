@@ -67,6 +67,7 @@ bool g_RadarAttempted = false, g_Pinned = false;
 bool g_TeamHealthAttempted = false, g_TeamIdAttempted = false, g_VoiceAttempted = false, g_VoiceLocationAttempted = false;
 bool g_VoiceSessionActive = false, g_FeedbackAttempted = false, g_FeedbackPrepared = false;
 int g_FeedbackDemoTick = -1;
+constexpr uint64_t kSoundAttempt = 8;
 uint64_t g_RemainingAttempts=0;
 bool g_PickupAttempted=false;
 bool g_DeathPanelReady=false,g_DeathFadeReady=false;
@@ -168,7 +169,8 @@ void Enable() {
     timings.Mark("deathpanel_mvp");
     attempt(4,PovPlugin_FeatureActive("deathcam"),[&]{MirvPovDeathCam_Initialize(client);g_DeathFadeReady=PovDeathFade_Initialize(client);});
     timings.Mark("deathcam_fade");
-    attempt(8,PovPlugin_FeatureActive("soundcircle")||PovPlugin_FeatureActive("radio"),[&]{MirvPovSoundCircle_Initialize(client);});
+    attempt(kSoundAttempt, PovPlugin_FeatureActive("soundcircle") || PovPlugin_FeatureActive("radio")
+        || PovPlugin_FeatureActive("mute_enemy_grenade_radio"), [&]{MirvPovSoundCircle_Initialize(client);});
     timings.Mark("sound");
     attempt(16,PovPlugin_FeatureActive("radio"),[&]{MirvPovRadio_Initialize(client);});
     timings.Mark("radio");
@@ -359,7 +361,10 @@ void FeatureChanged(const char *name, bool enabled) {
     if(!std::strncmp(name,"buymenu",7))MirvPovBuyMenu_Update();
     if(!std::strcmp(name,"deafen"))MirvPovFeedback_ResetDeafen();
     if(!std::strcmp(name,"damage_direction"))MirvPovFeedback_ResetDirections();
-    if(enabled && !std::strcmp(name, "voice_location")) Enable();
+    const bool muteEnemy = !std::strcmp(name, "mute_enemy_grenade_radio");
+    if(muteEnemy || !std::strcmp(name, "replace_native_grenade_radio"))
+        MirvPovRadio_ClearPendingSyntheticAudio();
+    if(enabled && (!std::strcmp(name, "voice_location") || (muteEnemy && !(g_RemainingAttempts & kSoundAttempt)))) Enable();
     if(!std::strcmp(name, "voiceban_avatars")) MirvPovVoiceBan_OnRenderPass();
     if(!g_HudAttempted) return;
     if(!std::strcmp(name, "round_damage")) {
